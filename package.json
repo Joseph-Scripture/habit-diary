@@ -1,0 +1,38 @@
+{
+  "name": "habit-diary",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Habit Diary — Node.js/Express HTTP API, PostgreSQL data layer (Prisma 7), email+password auth",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js",
+    "test:schema": "bash scripts/test-schema.sh",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:reset": "prisma migrate reset",
+    "db:drift": "prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code",
+    "db:cleanup": "node scripts/cleanup-expired.js",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.6",
+    "dotenv": "^18.0.10",
+    "express": "^4.19.2",
+    "express-rate-limit": "^8.7.6",
+    "express-validator": "^7.3.2",
+    "nodemailer": "^10.6.10",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "prisma": "7.10.1"
+  }
+}

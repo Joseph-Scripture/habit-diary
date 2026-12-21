@@ -1,0 +1,149 @@
+import express from "express";
+import cookieParser from "cookie-parser";
+import { randomUUID } from "node:crypto";
+import { logger } from "./config/logger.js";
+import { AppError } from "./lib/app-error.js";
+import { errorHandler } from "./middlewares/error-handler.js";
+import { createRateLimiters } from "./middlewares/rate-limit.js";
+import { createSameOriginGuard } from "./middlewares/require-same-origin.js";
+import { createV1Router } from "./routes/v1/index.js";
+import { HealthController } from "./controllers/health.controller.js";
+import { HealthRepository } from "./repositories/health.repository.js";
+import { HealthService } from "./services/health.service.js";
+import { AuthRepository } from "./repositories/auth.repository.js";
+import { AuthService } from "./services/auth.service.js";
+
+function appendVary(res, ...values) {
+  const existing = res.getHeader("Vary");
+  const parts = existing ? String(existing).split(",").map((v) => v.trim()).filter(Boolean) : [];
+  for (const value of values) {
+    if (!parts.some((p) => p.toLowerCase() === value.toLowerCase())) parts.push(value);
+  }
+  res.setHeader("Vary", parts.join(", "));
+}
+
+function hasRequestBody(req) {
+  return Boolean(req.headers["transfer-encoding"]) || Number(req.headers["content-length"] || 0) > 0;
+}
+
+export function createApp({ db, env, corsOrigins, mailer, authRepository }) {
+  const app = express();
+
+  app.disable("x-powered-by");
+  app.set("env", env.NODE_ENV);
+  app.set("trust proxy", env.TRUST_PROXY || false);
+
+  // ── Composition root ──────────────────────────────────────────────────────
+  const healthRepo = new HealthRepository(db);
+  const healthService = new HealthService(healthRepo);
+  const healthController = new HealthController(healthService);
+
+  const authRepo = authRepository || new AuthRepository(db);
+  const authService = new AuthService(authRepo, env, mailer);
+  app.locals.authService = authService; // used by authenticate middleware
+
+  const limiters = createRateLimiters();
+  const allowedOrigins = new Set(corsOrigins || env.CORS_ORIGINS || []);
+
+  // ── Global middleware ─────────────────────────────────────────────────────
+
+  // Request ID
+  app.use((req, res, next) => {
+    const incoming = req.headers["x-request-id"];
+    const id = typeof incoming === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(incoming)
+      ? incoming : randomUUID();
+    req.id = id;
+    res.setHeader("x-request-id", id);
+    next();
+  });
+
+  // Security headers
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    if (env.NODE_ENV === "production") {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+
+  // CORS with credentials. Vary: Origin is always sent because the response
+  // depends on the Origin header even when the origin is not allowed.
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    appendVary(res, "Origin");
+
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+      res.setHeader("Access-Control-Expose-Headers", "x-request-id");
+    }
+
+    if (req.method === "OPTIONS") {
+      appendVary(res, "Access-Control-Request-Method", "Access-Control-Request-Headers");
+      if (origin && allowedOrigins.has(origin)) {
+        res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", req.headers["access-control-request-headers"] || "Content-Type");
+        res.setHeader("Access-Control-Max-Age", "600");
+      }
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
+  // CSRF: reject cross-origin state-changing requests (Origin/Referer/Sec-Fetch-Site).
+  app.use(createSameOriginGuard({ allowedOrigins: [...allowedOrigins] }));
+
+  // Only JSON bodies are accepted.
+  app.use((req, res, next) => {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method) || !hasRequestBody(req)) {
+      return next();
+    }
+    const contentType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (contentType !== "application/json") {
+      return next(new AppError({
+        statusCode: 415,
+        code: "unsupported_media_type",
+        message: "Content-Type must be application/json.",
+      }));
+    }
+    next();
+  });
+
+  // Body + cookies
+  app.use(express.json({ limit: "1mb" }));
+  app.use(cookieParser());
+
+  // Access logging
+  app.use((req, res, next) => {
+    const start = Date.now();
+    res.once("finish", () => {
+      logger.info("request completed", {
+        requestId: req.id,
+        method: req.method,
+        path: req.path,
+        status: res.statusCode,
+        durationMs: Date.now() - start,
+      });
+    });
+    next();
+  });
+
+  // ── Routes ────────────────────────────────────────────────────────────────
+
+  app.get("/healthz", limiters.health, healthController.check);
+  app.use("/v1", limiters.api, createV1Router({ authService, limiters }));
+
+  // 404
+  app.use((req, res) => {
+    res.status(404).json({ error: { code: "not_found", message: "The requested route does not exist." } });
+  });
+
+  // Central error handler (must be last)
+  app.use(errorHandler);
+
+  return app;
+}

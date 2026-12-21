@@ -1,0 +1,1274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Habit Diary — Software Requirements Specification v1.0</title>
+<style>
+  :root {
+    --ink: #1b2430;
+    --muted: #5b6676;
+    --brand: #123b5d;
+    --brand-2: #1d5c86;
+    --accent: #0f766e;
+    --line: #d5dce5;
+    --soft: #f2f5f8;
+    --soft-2: #e8f1f0;
+    --warn-bg: #fff6e8;
+    --warn-line: #e7b56b;
+    --must: #9f1239;
+    --should: #1d5c86;
+    --could: #52606d;
+  }
+  @page { size: A4; }
+  * { box-sizing: border-box; }
+  html { font-size: 9.8pt; }
+  body {
+    font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+    color: var(--ink);
+    line-height: 1.42;
+    margin: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  h1, h2, h3, h4 { color: var(--brand); line-height: 1.2; page-break-after: avoid; }
+  h1 {
+    font-size: 21pt;
+    margin: 0 0 3mm 0;
+    padding-bottom: 2.2mm;
+    border-bottom: 2.5pt solid var(--brand);
+    page-break-before: always;
+  }
+  h1.first { page-break-before: avoid; }
+  h2 { font-size: 13.2pt; margin: 6.5mm 0 2mm 0; border-bottom: 0.6pt solid var(--line); padding-bottom: 1mm; }
+  h3 { font-size: 10.8pt; margin: 4.5mm 0 1.6mm 0; color: var(--brand-2); }
+  h4 { font-size: 9.8pt; margin: 3.5mm 0 1.2mm 0; }
+  p { margin: 0 0 2.4mm 0; }
+  ul, ol { margin: 0 0 2.6mm 0; padding-left: 5.2mm; }
+  li { margin-bottom: 1.1mm; }
+  small { font-size: 8.4pt; color: var(--muted); }
+  code, .mono { font-family: "DejaVu Sans Mono", "Liberation Mono", Consolas, monospace; font-size: 8.4pt; background: var(--soft); padding: 0.4mm 1mm; border-radius: 1.5px; }
+  pre { font-family: "DejaVu Sans Mono", monospace; font-size: 8pt; background: #f6f8fa; border: 0.6pt solid var(--line); border-left: 2.5pt solid var(--accent); padding: 2.4mm 3mm; margin: 1.8mm 0 3mm 0; white-space: pre-wrap; page-break-inside: avoid; }
+  table { width: 100%; border-collapse: collapse; margin: 1.6mm 0 3.6mm 0; font-size: 8.5pt; }
+  thead { display: table-header-group; }
+  tr { page-break-inside: avoid; }
+  th { background: var(--brand); color: #fff; text-align: left; font-weight: bold; padding: 1.7mm 1.8mm; border: 0.5pt solid var(--brand); vertical-align: bottom; }
+  td { padding: 1.5mm 1.8mm; border: 0.5pt solid var(--line); vertical-align: top; }
+  tbody tr:nth-child(even) td { background: #fafbfc; }
+  table.req td:first-child { white-space: nowrap; font-family: "DejaVu Sans Mono", monospace; font-size: 7.8pt; color: var(--brand); font-weight: bold; width: 18mm; }
+  table.req td:last-child { width: 15mm; text-align: center; white-space: nowrap; }
+  .badge { display: inline-block; font-size: 7pt; font-weight: bold; letter-spacing: 0.02em; padding: 0.5mm 1.6mm; border-radius: 2px; text-transform: uppercase; white-space: nowrap; }
+  .must { background: #fbe7ee; color: var(--must); border: 0.5pt solid #e7b3c3; }
+  .should { background: #e6f0f8; color: var(--should); border: 0.5pt solid #b9d1e5; }
+  .could { background: #eef0f2; color: var(--could); border: 0.5pt solid #cbd2da; }
+  .callout { border: 0.7pt solid var(--line); border-left: 3pt solid var(--brand-2); background: var(--soft); padding: 2.4mm 3.2mm; margin: 2.4mm 0 3.2mm 0; page-break-inside: avoid; }
+  .callout.ok { border-left-color: var(--accent); background: var(--soft-2); }
+  .callout.warn { border-left-color: var(--warn-line); background: var(--warn-bg); }
+  .callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+  .callout .title { font-weight: bold; color: var(--brand); display: block; margin-bottom: 0.8mm; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .card { border: 0.6pt solid var(--line); border-radius: 2px; padding: 2.8mm 3.2mm; page-break-inside: avoid; background: #fff; }
+  .card h4 { margin-top: 0; }
+  .card.teal { border-top: 2.5pt solid var(--accent); }
+  .card.blue { border-top: 2.5pt solid var(--brand-2); }
+  .small-table { font-size: 7.8pt; }
+  .small-table th { background: #274d6b; padding: 1.2mm 1.5mm; }
+  .small-table td { padding: 1.1mm 1.5mm; }
+  .nowrap { white-space: nowrap; }
+  .center { text-align: center; }
+  .muted { color: var(--muted); }
+  .kicker { text-transform: uppercase; letter-spacing: 0.14em; font-size: 8pt; color: var(--muted); font-weight: bold; margin-bottom: 2mm; }
+  .cover { padding-top: 14mm; }
+  .cover .band { height: 6mm; width: 46mm; background: linear-gradient(90deg, var(--accent), var(--brand-2)); border-radius: 1px; margin-bottom: 10mm; }
+  .cover h1.title { font-size: 44pt; border: none; padding: 0; margin: 0 0 3mm 0; page-break-before: avoid; color: var(--brand); line-height: 1.02; }
+  .cover .subtitle { font-size: 17pt; color: var(--brand-2); margin: 0 0 4mm 0; line-height: 1.25; font-weight: bold; }
+  .cover .lead { font-size: 10.5pt; color: var(--muted); max-width: 150mm; margin-bottom: 12mm; }
+  .cover .meta { width: 100%; font-size: 8.8pt; margin-top: 6mm; }
+  .cover .meta td { border: none; border-bottom: 0.5pt solid var(--line); padding: 2.1mm 1mm; background: none !important; }
+  .cover .meta td:first-child { width: 36mm; color: var(--muted); font-weight: bold; }
+  .cover .foot { margin-top: 10mm; font-size: 8pt; color: var(--muted); border-top: 0.6pt solid var(--line); padding-top: 3mm; }
+  .toc { margin-top: 2mm; }
+  .toc ol { list-style: none; padding-left: 0; margin: 0; column-count: 1; }
+  .toc > ol > li { margin-bottom: 1.5mm; font-weight: bold; color: var(--brand); }
+  .toc ol ol { padding-left: 6mm; margin-top: 0.8mm; font-weight: normal; color: var(--ink); }
+  .toc ol ol li { margin-bottom: 0.5mm; font-size: 8.8pt; }
+  .toc .pg { float: right; color: var(--muted); font-weight: normal; }
+  .figure { border: 0.6pt solid var(--line); background: #fbfcfd; padding: 3mm; margin: 2mm 0 3.5mm 0; page-break-inside: avoid; }
+  .figrow { display: flex; gap: 2.2mm; align-items: stretch; justify-content: space-between; margin-bottom: 2mm; }
+  .box { flex: 1; border: 0.7pt solid #b9c7d6; border-top: 2.4pt solid var(--brand-2); border-radius: 2px; padding: 2.2mm 2.4mm; font-size: 8pt; background: #fff; }
+  .box b { display: block; color: var(--brand); margin-bottom: 0.6mm; font-size: 8.4pt; }
+  .box.accent { border-top-color: var(--accent); }
+  .arrow { align-self: center; color: var(--muted); font-weight: bold; font-size: 12pt; }
+  .figcap { font-size: 7.8pt; color: var(--muted); text-align: center; margin-top: 1mm; }
+  .kv { font-size: 8.6pt; }
+  .page-break { page-break-before: always; }
+  .avoid { page-break-inside: avoid; }
+  .sig { margin-top: 8mm; display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; font-size: 8.6pt; }
+  .sig .line { border-top: 0.6pt solid var(--ink); padding-top: 1.4mm; margin-top: 12mm; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- ============================== COVER ============================== -->
+<div class="cover">
+  <div class="band"></div>
+  <div class="kicker">Software Requirements Specification · Version 1.0</div>
+  <h1 class="title">Habit Diary</h1>
+  <div class="subtitle">Functional &amp; Non-Functional Requirements,<br>Project Scope and Future Improvements</div>
+  <p class="lead">A yearly-goal, habit and daily-journal web application for English- and French-speaking users, built on a PostgreSQL data layer with Prisma ORM 7. This document is the implementation baseline for the application build and documents the database rules already enforced in <span class="mono">prisma/migrations/0_init/migration.sql</span>.</p>
+
+  <table class="meta">
+    <tr><td>Document</td><td>Software Requirements Specification (SRS)</td></tr>
+    <tr><td>Version / Status</td><td>1.0 — Baseline for implementation</td></tr>
+    <tr><td>Date</td><td>16 December 2026</td></tr>
+    <tr><td>Product</td><td>Habit Diary (working title)</td></tr>
+    <tr><td>Platform</td><td>Responsive web application (PWA-ready), HTTP JSON API, background jobs</td></tr>
+    <tr><td>Data layer</td><td>PostgreSQL 16+, Prisma ORM 7.10.1, native enums, CHECK constraints, triggers, deferred constraint triggers</td></tr>
+    <tr><td>Audience</td><td>Product owner, designers, backend and frontend engineers, QA, operations, security reviewers</td></tr>
+    <tr><td>Related artifacts</td><td><span class="mono">prisma/schema.prisma</span> · <span class="mono">prisma/migrations/0_init/migration.sql</span> · <span class="mono">README.md</span> · <span class="mono">scripts/test-schema.sh</span></td></tr>
+  </table>
+  <div class="foot">This specification distinguishes mandatory v1.0 requirements from deferred improvements (Section 10). Requirements use RFC 2119 keywords (MUST, SHOULD, MAY) and MoSCoW priorities (Must, Should, Could).</div>
+</div>
+
+<!-- ============================== DOCUMENT CONTROL ============================== -->
+<h1>Document Control</h1>
+<h2>Revision history</h2>
+<table>
+  <thead><tr><th style="width:14mm">Version</th><th style="width:24mm">Date</th><th>Summary of change</th></tr></thead>
+  <tbody>
+    <tr><td>1.0</td><td>16 Dec 2026</td><td>Initial baseline. Hardened data layer (enums, versioned habit unit, milestone unlink trigger, check-in/journal validation triggers, skip-budget enforcement, audit timestamps, AI accounting, session/AI indexes) and full functional / non-functional specification.</td></tr>
+  </tbody>
+</table>
+
+<h2>Requirement conventions</h2>
+<table>
+  <thead><tr><th style="width:30mm">Term</th><th>Meaning in this document</th></tr></thead>
+  <tbody>
+    <tr><td><b>MUST</b></td><td>Mandatory for release 1.0. A build without it is incomplete.</td></tr>
+    <tr><td><b>SHOULD</b></td><td>Expected in release 1.0 unless a documented reason and product-owner sign-off justifies deferral.</td></tr>
+    <tr><td><b>MAY</b></td><td>Optional / permitted behavior.</td></tr>
+    <tr><td><b>Must / Should / Could</b></td><td>MoSCoW priority shown as a badge on each requirement.</td></tr>
+    <tr><td><b>Requirement ID</b></td><td><span class="mono">FR-&lt;AREA&gt;-nn</span> for functional, <span class="mono">NFR-&lt;AREA&gt;-nn</span> for non-functional, <span class="mono">BR-&lt;nn&gt;</span> for business rules, <span class="mono">T-&lt;nn&gt;</span> for test cases, <span class="mono">IMP-&lt;nn&gt;</span> for improvement backlog items.</td></tr>
+  </tbody>
+</table>
+
+<h2>Status of the data layer at issue of this document</h2>
+<div class="callout ok">
+  <span class="title">Implemented and verified</span>
+  <p>The migration <span class="mono">0_init</span> applies cleanly to PostgreSQL 16; <span class="mono">prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code</span> reports <b>No difference detected</b>; Prisma Client 7.10.1 (driver adapter <span class="mono">@prisma/adapter-pg</span>) was exercised against the schema for nested habit+schedule creation, check-in upsert, milestone deletion and rejected writes; and <span class="mono">scripts/test-schema.sh</span> passes <b>73 database invariant checks</b>. Everything else in this specification is to be built.</p>
+</div>
+
+<h2>Table of contents</h2>
+<div class="toc">
+<ol>
+  <li>1. Introduction <span class="pg">4</span>
+    <ol>
+      <li>1.1 Purpose and audience</li>
+      <li>1.2 Product summary</li>
+      <li>1.3 Glossary</li>
+    </ol>
+  </li>
+  <li>2. Project scope <span class="pg">6</span>
+    <ol>
+      <li>2.1 In scope for release 1.0</li>
+      <li>2.2 Out of scope for release 1.0</li>
+      <li>2.3 Assumptions, dependencies and constraints</li>
+      <li>2.4 Users and stakeholders</li>
+      <li>2.5 Delivery phases</li>
+    </ol>
+  </li>
+  <li>3. System overview <span class="pg">9</span>
+    <ol>
+      <li>3.1 Context and architecture</li>
+      <li>3.2 Domain model</li>
+      <li>3.3 Diary day, timezones and the 3 a.m. rule</li>
+      <li>3.4 Data storage summary</li>
+    </ol>
+  </li>
+  <li>4. Functional requirements <span class="pg">12</span>
+    <ol>
+      <li>4.1 Authentication and account lifecycle</li>
+      <li>4.2 Profile and preferences</li>
+      <li>4.3 Goals</li>
+      <li>4.4 Milestones</li>
+      <li>4.5 Tasks</li>
+      <li>4.6 Habits and schedule versioning</li>
+      <li>4.7 Check-ins and the Today view</li>
+      <li>4.8 Journal</li>
+      <li>4.9 AI-assisted planning</li>
+      <li>4.10 Localization</li>
+      <li>4.11 Data governance</li>
+    </ol>
+  </li>
+  <li>5. Business rules and data integrity <span class="pg">19</span></li>
+  <li>6. Non-functional requirements <span class="pg">22</span></li>
+  <li>7. External interfaces and API conventions <span class="pg">28</span></li>
+  <li>8. Data management and operations <span class="pg">30</span></li>
+  <li>9. Verification and acceptance <span class="pg">32</span></li>
+  <li>10. Areas for later improvement <span class="pg">35</span></li>
+  <li>11. Risks and mitigations <span class="pg">39</span></li>
+  <li>Appendix A. Database schema reference <span class="pg">40</span></li>
+  <li>Appendix B. Verification test matrix <span class="pg">45</span></li>
+  <li>Appendix C. Open decisions <span class="pg">46</span></li>
+</ol>
+</div>
+
+<h2>Approval</h2>
+<p class="muted" style="font-size:8.8pt">This baseline is approved for implementation when the product owner and engineering lead sign below. Changes after approval follow the change-control note in Section 8.1.</p>
+<div class="sig">
+  <div><div class="line">Product owner — name, date</div></div>
+  <div><div class="line">Engineering lead — name, date</div></div>
+</div>
+<!-- ============================== 1. INTRODUCTION ============================== -->
+<h1 id="s1">1. Introduction</h1>
+
+<h2 id="s1-1">1.1 Purpose and audience</h2>
+<p>This Software Requirements Specification (SRS) defines what Habit Diary release 1.0 must do, how well it must do it, what it deliberately excludes, and where it can grow. It is written for the people who will build and verify the product: frontend and backend engineers, designers, QA engineers, operators and security reviewers, as well as the product owner who accepts the result.</p>
+<p>The data layer described in <span class="mono">prisma/schema.prisma</span> and <span class="mono">prisma/migrations/0_init/migration.sql</span> is the foundation of this document. Where the database already enforces an invariant (Section 5), the requirement is marked as database-enforced; where enforcement belongs to the application or API, it is stated explicitly. Section 10 lists improvements that are intentionally deferred, not forgotten.</p>
+
+<h2 id="s1-2">1.2 Product summary</h2>
+<p>Habit Diary helps an individual plan a year of personal goals, break those goals into milestones, habits and tasks, check in on habits each day, and keep a short daily journal. Its guiding ideas are:</p>
+<ul>
+  <li><b>Yearly direction, daily action.</b> Goals belong to a calendar year and give structure through milestones, tasks and habits.</li>
+  <li><b>A habit is a versioned commitment.</b> Frequency (days per week), measurable target (for example “20 pages” or “30 minutes”), monthly skip allowance and paused state can change over time without rewriting the past. Each change is a new schedule version effective from a diary day.</li>
+  <li><b>A diary day is personal.</b> The day ends at 03:00 in the user's own timezone, not at midnight UTC. A late-night check-in at 01:30 belongs to the previous day.</li>
+  <li><b>Honest reflection with minimal friction.</b> One check-in per habit per day (done or skipped) and one journal entry per day, editable and history-preserving.</li>
+  <li><b>AI as an optional planning assistant.</b> The user may ask an AI provider for suggestions (for example splitting a goal into milestones or habits); suggestions are proposals the user accepts or rejects, usage is rate-limited and cost-accounted, and private journal content is never sent without explicit consent.</li>
+  <li><b>Built for its first audience.</b> English and French (locale enum <span class="mono">en</span>, <span class="mono">fr</span>) and a default timezone of <span class="mono">Africa/Douala</span>; users elsewhere can choose their own IANA timezone.</li>
+</ul>
+
+<h2 id="s1-3">1.3 Glossary</h2>
+<table class="small-table">
+  <thead><tr><th style="width:38mm">Term</th><th>Definition</th></tr></thead>
+  <tbody>
+    <tr><td><b>Diary day / app day</b></td><td>The date a user's activity belongs to: local time in the user's timezone minus 3 hours, truncated to a date. Computed by the database function <span class="mono">app_day(tz)</span> and identically in application code. Stored as <span class="mono">date</span> everywhere.</td></tr>
+    <tr><td><b>User</b></td><td>A person authenticated through Google Sign-In. Identified internally by UUID and externally by the immutable Google <span class="mono">sub</span> claim.</td></tr>
+    <tr><td><b>Session</b></td><td>The application's own login session. The browser holds a random token in an HttpOnly cookie; the database stores only its SHA-256 hex hash, user id and expiry.</td></tr>
+    <tr><td><b>Goal</b></td><td>A titled intention owned by a user for a calendar year (2026–2100). Container for milestones, habits and tasks. Can be archived.</td></tr>
+    <tr><td><b>Milestone</b></td><td>A titled checkpoint inside a goal with an optional due date, ordering position and completion timestamp. Habits and tasks may be attached to it.</td></tr>
+    <tr><td><b>Task</b></td><td>A one-off actionable item inside a goal, optionally linked to a milestone, with optional due date and completion timestamp.</td></tr>
+    <tr><td><b>Habit</b></td><td>A recurring commitment inside a goal, optionally linked to a milestone. Its title is fixed; its behaviour comes from schedule versions.</td></tr>
+    <tr><td><b>Schedule version</b></td><td>One row of <span class="mono">habit_schedules</span> effective from a diary day (<span class="mono">effective_from</span>). Holds days-per-week (1–7), unit, target amount, skips per month (0–31) and paused flag. A habit always has at least one version; versions are append-only.</td></tr>
+    <tr><td><b>Measurable habit</b></td><td>A habit whose schedule has both a non-blank <span class="mono">unit</span> and a positive <span class="mono">target_amount</span> (e.g. “pages”, 20). Unit is immutable for the life of the habit.</td></tr>
+    <tr><td><b>Yes/no habit</b></td><td>A habit whose schedule has <span class="mono">unit</span> and <span class="mono">target_amount</span> both NULL; check-ins carry no amount.</td></tr>
+    <tr><td><b>Check-in</b></td><td>The single record of a habit for a diary day: status <span class="mono">done</span> or <span class="mono">skipped</span>, plus a positive amount only when a measurable habit is done. Keyed by (habit, day).</td></tr>
+    <tr><td><b>Skip / skip budget</b></td><td>A planned day off, recorded as a skipped check-in. At most <span class="mono">skips_per_month</span> skips are allowed per habit per calendar month of the diary day, using the schedule version effective on that day.</td></tr>
+    <tr><td><b>Paused</b></td><td>A schedule flag that exempts days from habit expectations and “missed” calculations without deleting history. Check-ins remain optional on paused days.</td></tr>
+    <tr><td><b>Archived</b></td><td>A timestamp on goals and habits that hides them from active views and blocks new check-ins; data remains queryable and editable.</td></tr>
+    <tr><td><b>Journal entry</b></td><td>Free-text body for one user on one diary day. Exactly one row per (user, day); blank content means the row is deleted.</td></tr>
+    <tr><td><b>AI request</b></td><td>One row in <span class="mono">ai_requests</span> describing a provider call: kind, model, token counts, cost in USD and timestamp. Used for per-user caps and cost accounting.</td></tr>
+    <tr><td><b>IANA timezone</b></td><td>A timezone name such as <span class="mono">Africa/Douala</span> or <span class="mono">Europe/Paris</span>; valid if present in PostgreSQL's <span class="mono">pg_timezone_names</span>.</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================== 2. PROJECT SCOPE ============================== -->
+<h1 id="s2">2. Project scope</h1>
+
+<h2 id="s2-1">2.1 In scope for release 1.0</h2>
+<div class="grid2">
+  <div class="card teal">
+    <h4>Accounts and access</h4>
+    <ul>
+      <li>Google Sign-In (ID token verification, account provisioning, refresh of email and name)</li>
+      <li>Application-owned sessions (hashed token, expiry, revocation, cleanup)</li>
+      <li>Profile: name, IANA timezone, locale (en/fr)</li>
+      <li>Permanent account deletion with cascading data removal</li>
+    </ul>
+  </div>
+  <div class="card teal">
+    <h4>Goals and planning</h4>
+    <ul>
+      <li>Yearly goals CRUD, archive/unarchive, per-year list</li>
+      <li>Milestones within a goal: due date, ordering, completion, delete-unlinks</li>
+      <li>Tasks within a goal: optional milestone, due date, completion, filters</li>
+      <li>Today view combining expected habits, due/overdue tasks and the journal prompt</li>
+    </ul>
+  </div>
+  <div class="card blue">
+    <h4>Habits and journal</h4>
+    <ul>
+      <li>Habits with versioned schedules (frequency, measurable target, skips, paused)</li>
+      <li>Create habit and first schedule atomically; unit immutable</li>
+      <li>Daily check-ins (done / skipped, optional amount) with upsert semantics, backfill, history and calendar</li>
+      <li>Skip budget and progress summaries (weekly/daily targets, streaks)</li>
+      <li>One journal entry per diary day, editable, browsable by day/month</li>
+    </ul>
+  </div>
+  <div class="card blue">
+    <h4>Platform and quality</h4>
+    <ul>
+      <li>Optional AI planning suggestions with per-user rate limits, cost accounting, privacy safeguards and graceful failure</li>
+      <li>English and French UI; timezone-aware formatting</li>
+      <li>Security, privacy, accessibility (WCAG 2.1 AA), observability and backup baseline</li>
+      <li>Background jobs: expired-session cleanup, AI-log retention</li>
+      <li>Automated tests including the existing database invariant suite</li>
+    </ul>
+  </div>
+</div>
+
+<h2 id="s2-2">2.2 Out of scope for release 1.0</h2>
+<table class="small-table">
+  <thead><tr><th style="width:48mm">Area</th><th>Excluded in 1.0 (candidates in Section 10)</th></tr></thead>
+  <tbody>
+    <tr><td>Offline-first / sync</td><td>Local database, offline queue, multi-device conflict resolution (the app is online-only; a PWA shell MAY cache static assets).</td></tr>
+    <tr><td>Notifications</td><td>Web push, email, SMS/WhatsApp reminders, digests, streak alerts.</td></tr>
+    <tr><td>Social &amp; coaching</td><td>Sharing goals, accountability partners, public profiles, comments, coach dashboards.</td></tr>
+    <tr><td>Native apps</td><td>iOS/Android native clients (responsive web only).</td></tr>
+    <tr><td>Rich journaling</td><td>Attachments, images, voice notes, mood tracking, multiple entries per day, full-text search.</td></tr>
+    <tr><td>Advanced analytics</td><td>Cross-year trend reports, exportable charts, AI-generated insights over history.</td></tr>
+    <tr><td>Data portability</td><td>Self-service JSON/CSV export and import (account deletion is in scope; export is a “Could” backlog item).</td></tr>
+    <tr><td>Monetization &amp; admin</td><td>Subscriptions, payments, admin back-office, feature-flag console.</td></tr>
+    <tr><td>Integrations</td><td>Google/Outlook Calendar sync, Apple Health/Google Fit, wearable data.</td></tr>
+    <tr><td>Scale-out architecture</td><td>Sharding, read replicas, event streaming, dedicated analytics warehouse, RLS-based direct client access.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s2-3">2.3 Assumptions, dependencies and constraints</h2>
+<table class="small-table">
+  <thead><tr><th style="width:34mm">Type</th><th>Statement</th></tr></thead>
+  <tbody>
+    <tr><td>Assumption A1</td><td>Users have a Google account and a modern evergreen browser with third-party cookies or equivalent redirect-based OAuth support enabled for the sign-in flow.</td></tr>
+    <tr><td>Assumption A2</td><td>One person uses one account; there is no shared or organisation account in 1.0.</td></tr>
+    <tr><td>Assumption A3</td><td>Initial scale is modest: up to 10,000 registered users, 500 daily active users, fewer than 200 concurrent sessions, tens of thousands of check-ins per month. The design must not block growth (Section 6.3), but no horizontal partitioning is required in 1.0.</td></tr>
+    <tr><td>Assumption A4</td><td>Server-side rendering/framework choice is free (e.g. SvelteKit, Next.js, Remix, plain SPA + API); this document fixes behavior, not framework. TypeScript is assumed for type-safety with the generated Prisma client.</td></tr>
+    <tr><td>Dependency D1</td><td>Google Identity Services / OpenID Connect for authentication. Availability of sign-in depends on Google.</td></tr>
+    <tr><td>Dependency D2</td><td>One external AI provider behind an internal adapter interface (model/configurable). Failure or absence of the provider must degrade gracefully.</td></tr>
+    <tr><td>Dependency D3</td><td>PostgreSQL 16+ managed or self-hosted with TLS, automated backups and timezone database updated (for <span class="mono">pg_timezone_names</span> and <span class="mono">AT TIME ZONE</span>).</td></tr>
+    <tr><td>Dependency D4</td><td>Prisma ORM 7.10.1 pinned; migrations are applied with <span class="mono">prisma migrate deploy</span>; the generated client is produced at build time (<span class="mono">prisma generate</span>).</td></tr>
+    <tr><td>Constraint C1</td><td><b>Migrations only.</b> Hand-written SQL in <span class="mono">prisma/migrations</span> owns CHECK constraints, enum types, triggers and functions. <span class="mono">prisma db push</span> is forbidden because it would silently drop them.</td></tr>
+    <tr><td>Constraint C2</td><td><b>Timezone integrity.</b> All “today” / “this year” decisions derive from <span class="mono">app_day(user.timezone)</span>, never from server local time or UTC date.</td></tr>
+    <tr><td>Constraint C3</td><td><b>Diary-day cutoff is 03:00 local time</b> in 1.0; it is not user-configurable (a per-user cutoff is a future improvement).</td></tr>
+    <tr><td>Constraint C4</td><td><b>Single web tier language:</b> pull requests must pass <span class="mono">npm run db:validate</span>, <span class="mono">npm run db:drift</span> and <span class="mono">npm run test:schema</span> in CI.</td></tr>
+    <tr><td>Constraint C5</td><td>Legal context: Cameroon (default timezone and language mix) with GDPR-aligned good practice for any EU/EEA users. A formal Data Processing Agreement and privacy notice review is required before launch.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s2-4">2.4 Users and stakeholders</h2>
+<table class="small-table">
+  <thead><tr><th style="width:40mm">Role</th><th>Interest / responsibility</th></tr></thead>
+  <tbody>
+    <tr><td>End user (primary persona)</td><td>Goal-oriented adult (student, professional, self-improver) tracking a handful of yearly goals and daily habits in English or French; cares about speed, mobile usability, not being shamed for missing days, and privacy of the journal.</td></tr>
+    <tr><td>Product owner</td><td>Prioritises the backlog, signs acceptance criteria, owns tone and AI policy.</td></tr>
+    <tr><td>Engineering team</td><td>Builds and maintains API, web client, jobs, tests and migrations.</td></tr>
+    <tr><td>Operations / on-call</td><td>Runs hosting, monitoring, backups, restores, secrets and incident response.</td></tr>
+    <tr><td>Security &amp; privacy reviewer</td><td>Reviews auth, data-flow (especially AI), retention and legal notices.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s2-5">2.5 Delivery phases</h2>
+<table class="small-table">
+  <thead><tr><th style="width:26mm">Phase</th><th>Content</th><th style="width:34mm">Exit criteria</th></tr></thead>
+  <tbody>
+    <tr><td><b>Phase 0 — Data layer</b> <span class="badge could">Done</span></td><td>Schema, migration with constraints/triggers/functions, Prisma 7 tooling, invariant test script, this specification.</td><td>73 schema checks pass; zero drift; client smoke test passes.</td></tr>
+    <tr><td><b>Phase 1 — MVP</b></td><td>Auth, profile, goals/milestones/tasks, habits/schedules, check-ins, Today view, journal, i18n, basic history/streaks, CI, staging deployment.</td><td>All Must functional requirements pass acceptance; NFR baseline verified.</td></tr>
+    <tr><td><b>Phase 2 — AI &amp; hardening</b></td><td>AI suggestion endpoint and UI, rate limits/cost logging, session &amp; retention jobs, observability dashboards, accessibility audit, security review and pen-test fixes.</td><td>Should requirements met or explicitly deferred; security sign-off.</td></tr>
+    <tr><td><b>Phase 3 — Growth</b></td><td>Items selected from Section 10 (reminders, insights, export, offline/PWA, sharing, etc.).</td><td>Per-item business case and updated increment of this SRS.</td></tr>
+  </tbody>
+</table>
+<!-- ============================== 3. SYSTEM OVERVIEW ============================== -->
+<h1 id="s3">3. System overview</h1>
+
+<h2 id="s3-1">3.1 Context and architecture</h2>
+<p>Habit Diary is a three-tier web application. A responsive browser client talks to an HTTP JSON API over TLS. The API authenticates requests with the application's own session cookie, authorises every access through ownership chains, and reads/writes PostgreSQL through Prisma Client 7 (driver adapter <span class="mono">@prisma/adapter-pg</span>). Google Identity is used only to establish identity at sign-in; an AI provider is called only for explicit user-requested suggestions.</p>
+
+<div class="figure">
+  <div class="figrow">
+    <div class="box"><b>Browser client</b>Responsive web app (en/fr PWA-ready). Renders Today, Goals, Habits, Journal. Holds session cookie (HttpOnly). Suggests IANA timezone from browser.</div>
+    <div class="arrow">⇄</div>
+    <div class="box accent"><b>HTTP API</b>TypeScript service. Verifies session hash, scopes queries to user, validates input, computes diary day via <span class="mono">app_day()</span>, maps database errors to 4xx, serves /v1 JSON.</div>
+    <div class="arrow">⇄</div>
+    <div class="box"><b>PostgreSQL 16+</b>13 tables, native enums, CHECK constraints, triggers, deferred constraint triggers, <span class="mono">app_day()</span>. Source of truth for integrity.</div>
+  </div>
+  <div class="figrow" style="margin-bottom:0">
+    <div class="box accent"><b>Google Identity (OIDC)</b>ID token verification (JWKS, issuer, audience, expiry). Provides <span class="mono">sub</span>, email, name, email_verified.</div>
+    <div class="box"><b>Background jobs</b>Daily: delete expired sessions, purge AI request rows beyond retention. Backups and monitoring handled by platform.</div>
+    <div class="box accent"><b>AI provider (optional)</b>Called server-side through a provider adapter with timeout, usage accounting, per-user limits and global budget guard.</div>
+  </div>
+  <div class="figcap">Figure 1 — System context. Solid arrows are request/response flows; database triggers run inside every write transaction.</div>
+</div>
+
+<table class="small-table">
+  <thead><tr><th style="width:36mm">Component</th><th>Responsibilities</th></tr></thead>
+  <tbody>
+    <tr><td><b>Web client</b></td><td>Sign-in flow, all screens, client-side validation mirroring server rules, optimistic UI with rollback on error, keyboard-accessible controls, locale switching, offline detection banner. Never embeds secrets or Google client secret.</td></tr>
+    <tr><td><b>API server</b></td><td>Session management, OAuth token verification, request validation (e.g. Zod), authorisation by ownership, Prisma access, error mapping, pagination, rate limiting, AI orchestration, structured logging and metrics. Owns rules that cannot live in the database (Section 5.3).</td></tr>
+    <tr><td><b>Database</b></td><td>Stores all user data; enforces referential integrity, enum domains, cross-table invariants (date bounds, measurable/yes-no consistency, skip budget, unit immutability, schedule presence, milestone unlink) and maintains <span class="mono">updated_at</span>.</td></tr>
+    <tr><td><b>Schedule jobs</b></td><td>Idempotent, single-runner or advisory-locked tasks triggered daily by platform scheduler (e.g. cron). See Section 8.3. Failures alert on-call.</td></tr>
+    <tr><td><b>AI adapter</b></td><td>Single internal interface <span class="mono">suggest(kind, context) → { suggestions, usage }</span>; provider-specific details isolated so the model/vendor can change without touching domain code.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s3-2">3.2 Domain model</h2>
+<p>The schema is normalised around the user and the goal hierarchy. Ownership flows downward from <span class="mono">users</span>: a goal belongs to one user; milestones, habits and tasks belong to one goal; schedules and check-ins belong to one habit; journal entries belong to one user. Habit and task milestone links are composite foreign keys to <span class="mono">(milestone.id, milestone.goal_id)</span>, making it impossible to attach a child to a milestone of another goal.</p>
+
+<div class="figure">
+  <div class="figrow">
+    <div class="box accent"><b>User</b>UUID · google_sub (unique) · email · timezone · locale</div>
+    <div class="arrow">1→N</div>
+    <div class="box"><b>Goal</b>year 2026–2100 · title · description · archived_at</div>
+    <div class="arrow">1→N</div>
+    <div class="box"><b>Milestone</b>title · due_date · position · completed_at<br><small>UNIQUE(id, goal_id)</small></div>
+  </div>
+  <div class="figrow" style="margin-bottom:0">
+    <div class="box"><b>Habit</b>title · milestone_id? · archived_at<br><small>start = min(schedule.effective_from)</small></div>
+    <div class="arrow">1→N</div>
+    <div class="box"><b>HabitSchedule</b>PK(habit, effective_from) · times_per_week · unit? · target_amount? · skips_per_month · paused</div>
+    <div class="arrow">1→N</div>
+    <div class="box accent"><b>CheckIn</b>PK(habit, day) · status (done|skipped) · amount? · created_at · updated_at</div>
+  </div>
+  <div class="figrow" style="margin-bottom:0">
+    <div class="box"><b>Task</b>title · due_date? · milestone_id? · completed_at</div>
+    <div class="box"><b>JournalEntry</b>PK(user, day) · body · created_at · updated_at</div>
+    <div class="box"><b>AiRequest</b>kind · model? · tokens? · cost_usd? · created_at</div>
+  </div>
+  <div class="figcap">Figure 2 — Core entities. “?” marks nullable columns. All tables carry timestamps as indicated in Appendix A.</div>
+</div>
+
+<table class="small-table">
+  <thead><tr><th style="width:34mm">Relationship</th><th>Cardinality &amp; delete behavior</th></tr></thead>
+  <tbody>
+    <tr><td>User → Session</td><td>1 : N; deleting user cascades to sessions.</td></tr>
+    <tr><td>User → Goal / JournalEntry / AiRequest</td><td>1 : N; deleting user cascades to all three.</td></tr>
+    <tr><td>Goal → Milestone / Habit / Task</td><td>1 : N; deleting goal cascades to milestones, habits, tasks (and transitively schedules/check-ins).</td></tr>
+    <tr><td>Milestone → Habit / Task</td><td>1 : N optional; direct milestone deletion is allowed and <b>unlinks</b> children (BEFORE DELETE trigger sets <span class="mono">milestone_id = NULL</span>) while keeping them under the goal.</td></tr>
+    <tr><td>Habit → HabitSchedule / CheckIn</td><td>1 : N; deleting habit cascades to schedules and check-ins. At least one schedule must always remain while the habit exists.</td></tr>
+    <tr><td>Goal → Habit → Milestone / Goal → Task → Milestone</td><td>Composite FK <span class="mono">(milestone_id, goal_id) → milestones(id, goal_id)</span> guarantees same-goal membership.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s3-3">3.3 Diary day, timezones and the 3 a.m. rule</h2>
+<div class="callout">
+  <span class="title">The single temporal rule</span>
+  <p>For a user with IANA timezone <span class="mono">tz</span>, the current diary day is:</p>
+  <pre>app_day(tz) = ((now() AT TIME ZONE tz) - interval '3 hours')::date</pre>
+  <p>Equivalently, local wall-clock times from 00:00:00 to 02:59:59 belong to the previous date. The function is <span class="mono">STABLE</span>, uses the database transaction timestamp (<span class="mono">now()</span>), and is defined in the migration SQL; there is no second implementation in the database.</p>
+</div>
+<ul>
+  <li><b>Day fields are <span class="mono">date</span> values</b> (check-in day, journal day, schedule <span class="mono">effective_from</span>, due dates, milestone due date). They are diary/calendar dates, not instants, and carry no timezone.</li>
+  <li><b>Instants are <span class="mono">timestamptz(6)</span></b> (created/updated/archived/completed/expires timestamps). They are stored in UTC and rendered in the user's timezone.</li>
+  <li><b>Writes default to today's diary day</b> computed server-side from the authenticated user's stored timezone. Clients may submit an explicit past day for backfill, subject to validation.</li>
+  <li><b>Goal year</b> defaults to the year of the user's current diary day (so on 1 January at 01:00 in Douala, the diary day is still 31 December of the previous year).</li>
+  <li><b>Timezone changes</b> apply immediately to subsequent <span class="mono">app_day()</span> evaluations. Stored date fields are never rewritten. A user travelling across the date line may therefore see the same calendar date twice or skip one; the application MUST allow correcting/backfilling by explicit day and MUST NOT create duplicate rows (primary key prevents it).</li>
+  <li><b>Validation:</b> timezone values MUST be present in <span class="mono">pg_timezone_names</span> (enforced by trigger on insert and update). User-facing errors must be clear when an invalid name is submitted.</li>
+</ul>
+
+<h2 id="s3-4">3.4 Data storage summary</h2>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Table</th><th>Purpose</th><th style="width:42mm">Primary key &amp; notable rules</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">users</span></td><td>Account, Google identity, timezone, locale</td><td>UUID PK; unique <span class="mono">google_sub</span>; valid IANA timezone trigger</td></tr>
+    <tr><td><span class="mono">sessions</span></td><td>Hashed login sessions</td><td>SHA-256 hex PK; expiry &gt; created; indexed by user and expiry</td></tr>
+    <tr><td><span class="mono">goals</span></td><td>Yearly goals</td><td>serial PK; year 2026–2100; non-blank title; indexed (user, year)</td></tr>
+    <tr><td><span class="mono">milestones</span></td><td>Goal checkpoints</td><td>serial PK; unique (id, goal_id); delete unlinks children</td></tr>
+    <tr><td><span class="mono">habits</span></td><td>Recurring commitments</td><td>serial PK; composite milestone FK; must have schedule; indexed (goal), (milestone, goal)</td></tr>
+    <tr><td><span class="mono">habit_schedules</span></td><td>Versioned habit rules</td><td>PK (habit, effective_from); unit/target paired; unit immutable; skip budget basis</td></tr>
+    <tr><td><span class="mono">check_ins</span></td><td>Daily habit ticks</td><td>PK (habit, day); status enum; validation trigger; deferred skip-budget trigger</td></tr>
+    <tr><td><span class="mono">tasks</span></td><td>One-off actions</td><td>serial PK; composite milestone FK; indexed (goal), (milestone, goal)</td></tr>
+    <tr><td><span class="mono">journal_entries</span></td><td>Daily journal</td><td>PK (user, day); non-blank body; no future day</td></tr>
+    <tr><td><span class="mono">ai_requests</span></td><td>AI call log / quota ledger</td><td>serial PK; kind, model, tokens, cost; indexed (user, created_at) and (user, kind, created_at)</td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Full column-level detail is in Appendix A.</small></p>
+<!-- ============================== 4. FUNCTIONAL REQUIREMENTS ============================== -->
+<h1 id="s4">4. Functional requirements</h1>
+<p>Each requirement is testable. “The system” means the API plus database unless a UI behavior is named. Error handling follows the conventions in Section 7.3 (validation errors 422, conflicts 409, unauthenticated 401, forbidden/not-found as described in FR-AUTH-07). Unless stated otherwise, all list endpoints return newest/position-first ordering with pagination as in Section 7.3.</p>
+
+<h2 id="s4-1">4.1 Authentication and account lifecycle</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-AUTH-01</td><td><b>Google Sign-In.</b> The user signs in with Google Identity Services. The server MUST verify the ID token cryptographically (Google JWKS signature, issuer, audience = configured client id, expiry) and MUST require a verified email claim. The stable identity key is the Google <span class="mono">sub</span> claim mapped to <span class="mono">users.google_sub</span>; email MUST NOT be used to identify or merge accounts.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AUTH-02</td><td><b>Provisioning and refresh.</b> On first verified sign-in the system MUST create a user with email, optional name, default timezone <span class="mono">Africa/Douala</span> and locale <span class="mono">en</span>. On later sign-ins the system MUST refresh <span class="mono">email</span> and <span class="mono">name</span> from the token but MUST NOT overwrite the user's stored timezone or locale, and MUST NOT change <span class="mono">google_sub</span>.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AUTH-03</td><td><b>Application sessions.</b> After Google verification the system MUST create its own session: generate a cryptographically random token of at least 256 bits, store only its SHA-256 lowercase hex digest in <span class="mono">sessions.token_hash</span>, set <span class="mono">created_at</span>, and set <span class="mono">expires_at</span> to the configured lifetime (default 30 days, MUST be &gt; now). The raw token MUST never be stored, logged, or returned in JSON.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AUTH-04</td><td><b>Session cookie.</b> The raw session token MUST be delivered to the browser in a cookie with <span class="mono">HttpOnly</span>, <span class="mono">Secure</span>, <span class="mono">SameSite=Lax</span> (or stricter), <span class="mono">Path=/</span>, and an expiry matching the session. Cookie-authenticated state-changing endpoints MUST be protected against CSRF (SameSite plus Origin/Referer check or synchroniser token).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AUTH-05</td><td><b>Request authentication.</b> For each authenticated request the API MUST hash the cookie token, look up a non-expired session, reject missing/invalid/expired tokens with 401, and attach the user id. A session row MUST grant access only to its own user's data.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AUTH-06</td><td><b>Sign out.</b> The API MUST delete the current session row and clear the cookie. Other sessions of the same user remain valid; a “sign out everywhere” action SHOULD delete all of the user's sessions.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AUTH-07</td><td><b>Authorisation and ownership.</b> Every read and write MUST be scoped to the authenticated user through the ownership chain (session → user; habit/task → goal → user; check-in → habit → goal → user; schedule → habit → goal → user). Access to another user's resource MUST return 404 (not 403) so existence is not disclosed. This is the most security-critical requirement in the product.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AUTH-08</td><td><b>Expired session hygiene.</b> A scheduled job MUST delete expired sessions at least daily (indexed by <span class="mono">expires_at</span>); expired sessions MUST never authenticate even before cleanup. Session lifetime SHOULD be a configuration value.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AUTH-09</td><td><b>Account deletion.</b> A signed-in user MUST be able to delete their account after an explicit confirmation step. The system MUST delete the user row; the database cascade removes sessions, goals, milestones, habits, schedules, check-ins, tasks, journal entries and AI request rows. The action MUST be irreversible and clearly explained in the UI.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-2">4.2 Profile and preferences</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-PROF-01</td><td><b>View and edit profile.</b> The user MUST be able to view and update <span class="mono">name</span>, <span class="mono">timezone</span> and <span class="mono">locale</span>. Email is read-only from Google (refreshed at sign-in) and displayed for account recognition.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-PROF-02</td><td><b>Timezone validation.</b> The API MUST reject a timezone not accepted by the database (<span class="mono">pg_timezone_names</span>) with a 422 and a helpful message; a raw database exception MUST NOT reach the client. The client SHOULD pre-fill the timezone from the browser's IANA zone (<span class="mono">Intl.DateTimeFormat().resolvedOptions().timeZone</span>) and allow an explicit override. Changing timezone affects future <span class="mono">app_day()</span> calculations only; stored dates are never rewritten.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-PROF-03</td><td><b>Locale.</b> <span class="mono">locale</span> MUST be one of <span class="mono">en</span>, <span class="mono">fr</span> (native enum <span class="mono">locale</span> in the database). Switching locale changes UI language and date/number formatting immediately and persists on the user record; user-authored text is never translated or modified.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-PROF-04</td><td><b>Defaults.</b> New accounts start with timezone <span class="mono">Africa/Douala</span> and locale <span class="mono">en</span>; browser locale/timezone suggestions MAY be applied at sign-up as an explicit user choice but MUST be validated first.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-3">4.3 Goals</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-GOAL-01</td><td><b>Create goal.</b> A user MUST be able to create a goal with a non-blank <span class="mono">title</span> (trimmed, 1–200 characters), optional <span class="mono">description</span> (up to 2,000 characters), and <span class="mono">year</span> between 2026 and 2100 inclusive. If <span class="mono">year</span> is omitted it MUST default to the year of the user's current diary day. Blank titles or out-of-range years MUST be rejected (database CHECK constraints also enforce this).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-GOAL-02</td><td><b>List goals.</b> The user MUST be able to list their goals filtered by year and optionally by archived state, ordered by archived-at-null-first, then year descending, then creation order, with milestone/habit/task counts for the cards. Results MUST support pagination.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-GOAL-03</td><td><b>Goal detail.</b> A goal detail view MUST show the goal's fields, its milestones in position order, its habits (with current schedule summary) and its tasks, with completion progress derived from children. Charting is out of scope.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-GOAL-04</td><td><b>Update goal.</b> The owner MUST be able to edit title, description and year (subject to the same validation as creation) and to archive/unarchive the goal via <span class="mono">archived_at</span>. Archiving sets the timestamp if NULL; unarchiving clears it. Archived goals are hidden from active lists and their habits/tasks are excluded from Today; their history stays intact and queryable via the archived filter.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-GOAL-05</td><td><b>Delete goal.</b> The owner MUST be able to permanently delete a goal after a confirmation dialog that names the number of milestones, habits, tasks, check-ins and schedule entries that will be removed. Deletion cascades through the database (milestones, tasks, habits, schedules, check-ins) and is irreversible.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-GOAL-06</td><td><b>Year semantics.</b> A goal's year is a label chosen for organisation; the system MUST NOT automatically move goals between years or archive them when the calendar year changes.</td><td><span class="badge should">Should</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-4">4.4 Milestones</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-MILE-01</td><td><b>Create milestone.</b> Within a goal the user MUST be able to create a milestone with non-blank title (1–200 chars), optional <span class="mono">due_date</span> (calendar date, no time), and optional <span class="mono">position</span> (default: appended after current maximum).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-MILE-02</td><td><b>Order and list.</b> Milestones MUST be listed by <span class="mono">position</span> ascending, then id. The user MUST be able to reorder milestones (API accepts a complete ordered list of milestone ids or position updates; the operation is atomic).</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>FR-MILE-03</td><td><b>Edit and complete.</b> The user MUST be able to edit title/dueDate/position and toggle completion by setting or clearing <span class="mono">completed_at</span>. Completion is a timestamp, not a status enum; clearing it is allowed.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-MILE-04</td><td><b>Delete milestone unlinks, never orphans.</b> Deleting a milestone MUST succeed even when habits or tasks reference it; the database trigger sets their <span class="mono">milestone_id</span> to NULL, keeping them under the same goal. The UI MUST state this outcome in the confirmation. (Direct SQL or Prisma deletion behaves identically.)</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-5">4.5 Tasks</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-TASK-01</td><td><b>Create task.</b> Within a goal the user MUST be able to create a task with non-blank title (1–200 chars), optional <span class="mono">due_date</span>, and optional <span class="mono">milestone_id</span> that MUST belong to the same goal (enforced by the composite foreign key; cross-goal attempts return 422/409 with a clear message).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-TASK-02</td><td><b>Edit, complete, delete.</b> The owner MUST be able to edit title, due date, milestone (same-goal constraint), toggle <span class="mono">completed_at</span> (set/clear), and delete the task. Re-parenting a task to a different goal in one update is not allowed; move = delete/recreate or separate explicit operation.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-TASK-03</td><td><b>List and filter.</b> Tasks MUST be listable by goal and/or milestone, filtered by open vs completed and by due state (overdue, due today, upcoming, no date). Default ordering: open before completed, then due date ascending with NULL last, then creation order. Pagination applies.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-TASK-04</td><td><b>Milestone unlink on delete.</b> When a milestone is deleted, tasks attached to it MUST remain in the goal with <span class="mono">milestone_id = NULL</span> (database-enforced, see FR-MILE-04).</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+<h2 id="s4-6">4.6 Habits and schedule versioning</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-HAB-01</td><td><b>Create habit atomically with first schedule.</b> Within a goal (not archived) the user MUST be able to create a habit with non-blank title (1–200 chars), optional <span class="mono">milestone_id</span> belonging to the same goal, and the first schedule version. The habit row and first schedule row MUST be written in one transaction (Prisma nested create); the database rejects at commit any habit without a schedule and any schedule without a habit. Default <span class="mono">effective_from</span> = user's current diary day; a user MAY choose an earlier start date (any date is accepted by the database; the API MAY bound it to a reasonable window, e.g. 5 years back).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-HAB-02</td><td><b>Schedule fields and validation.</b> Each schedule version MUST accept: <span class="mono">effective_from</span> (date, unique per habit); <span class="mono">times_per_week</span> integer 1–7 (default 7); <span class="mono">unit</span> and <span class="mono">target_amount</span> both absent (yes/no habit) or both present (measurable habit) with non-blank unit (≤ 40 chars) and target &gt; 0, up to 2 decimals and total precision 12 (DB numeric(12,2)); <span class="mono">skips_per_month</span> integer 0–31 (default 2); <span class="mono">paused</span> boolean (default false). Any violation MUST be rejected with 422 (relying on or mirroring the CHECK constraints).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-HAB-03</td><td><b>Versioning rules.</b> Editing a habit's schedule MUST create a new row with a new <span class="mono">effective_from</span> rather than modifying a past version. The API MUST reject inserting a version whose <span class="mono">effective_from</span> is earlier than the user's current diary day, except that the caller MAY correct (update in place) the version whose <span class="mono">effective_from</span> equals the current diary day while that day is still current. <span class="mono">habit_schedules</span> rows for past effective days MUST NOT be updated or deleted by normal API operations; deleting the last remaining schedule of a habit is blocked by the database.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-HAB-04</td><td><b>Habit start and current schedule.</b> A habit starts on <span class="mono">MIN(habit_schedules.effective_from)</span>; there is no separate <span class="mono">start_date</span> column. For any diary day D the applicable schedule MUST be the row with the greatest <span class="mono">effective_from ≤ D</span> (index-backed lookup on the composite primary key).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-HAB-05</td><td><b>Unit immutability.</b> Once chosen, a habit's <span class="mono">unit</span> (or absence of unit, i.e. yes/no nature) MUST NOT change across schedule versions; the trigger rejects any later version or update with a different unit. To switch from pages to minutes the user MUST create a new habit (and optionally archive the old one). The UI MUST explain this when editing.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-HAB-06</td><td><b>Pause and resume.</b> The user MUST be able to pause or resume a habit by creating a new schedule version with <span class="mono">paused = true/false</span> from a chosen effective day (today or future). Paused days are exempt from expectations, misses and streaks. Check-ins on paused days remain permitted (optional effort) and are stored normally; no amount/status rules are waived.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-HAB-07</td><td><b>Archive and unarchive habit.</b> The owner MUST be able to archive a habit (<span class="mono">archived_at</span>) and unarchive it. Archived habits are hidden from Today and default lists but remain visible under an archived filter with full history. The API MUST reject creating <i>new</i> check-ins for an archived habit (or for a habit whose goal is archived); existing check-ins remain correctable. Unarchiving restores availability unless the goal itself is archived.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-HAB-08</td><td><b>Delete habit.</b> The owner MUST be able to delete a habit after confirmation that shows the number of check-ins and schedule versions that will be removed; the database cascades schedules and check-ins. Irreversible. Archive SHOULD be offered as the gentler alternative.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>FR-HAB-09</td><td><b>Habit detail and history.</b> A habit detail view MUST show its goal/milestone links, the chronological schedule versions (what applied when), current schedule summary, check-in calendar/history and computed progress statistics. Schedule versions are read-only in the UI; edits are model change + effective date.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h3>Progress and streak rules (derived, no extra tables)</h3>
+<p>Progress is computed from check-ins, schedule versions and the user's diary days. The database stores facts; statistics are derived in the API. For a diary day D with habit H, let S be the schedule version effective on D. Day D is <b>expected</b> when S exists, S is not paused, D is on/after the habit start, and H and its goal are not archived. An expected day is <b>covered</b> when it has a check-in (<span class="mono">done</span>, or <span class="mono">skipped</span> within budget); an expected day in the past with no check-in is a <b>miss</b>. <b>Daily target</b> (<span class="mono">times_per_week = 7</span>): a day is satisfied when it is done or skipped. <b>Weekly target</b> (<span class="mono">times_per_week = N &lt; 7</span>): weeks are ISO weeks (Monday–Sunday) in diary dates; skipped and paused days are removed from that week's expectations and do not count toward N; if at least N expected days remain, the week is satisfied when at least N of them are done; if fewer than N expected days remain, the week is satisfied when all of them are done. A <b>streak</b> is the number of consecutive satisfied days (daily target) or weeks (weekly target) ending with the most recent satisfied period; an unrecorded expected day, or an unsatisfied completed week, resets it. The UI MUST state which definition applies. <small>(See IMP-16 for configurable definitions.)</small></p>
+
+<h2 id="s4-7">4.7 Check-ins and the Today view</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-CHK-01</td><td><b>Record check-in (upsert).</b> The user MUST be able to record or change a habit's check-in for a diary day: status <span class="mono">done</span> or <span class="mono">skipped</span>, plus <span class="mono">amount</span> where applicable. The write MUST be an idempotent upsert keyed by (habit, day): repeated submissions update the single row and never duplicate it. <span class="mono">created_at</span> MUST be preserved on update; <span class="mono">updated_at</span> changes. Default day = user's current diary day; an explicit earlier day performs backfill.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-CHK-02</td><td><b>Check-in validation (database-enforced).</b> Writes violating any rule MUST be rejected with 409/422 and an actionable message: (a) day &lt; habit start or day &gt; current diary day in the user's timezone; (b) measurable habit + done requires amount &gt; 0 with at most 2 decimals; (c) measurable habit + skipped requires amount NULL; (d) yes/no habit requires amount NULL for both statuses; (e) skipped writes must keep the number of skipped days for that habit in the calendar month of the day at or below the <span class="mono">skips_per_month</span> of the schedule effective on that day. Rule (e) is checked at commit and serialised per habit, so multi-row or concurrent writes cannot exceed the budget.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-CHK-03</td><td><b>Edit and clear.</b> The user MUST be able to change a check-in's status/amount (e.g. done → skipped clears amount; skipped → done requires amount for measurable habits) and to delete a check-in, returning that day to “not recorded”. Editing past days is always allowed subject to the same validation; edits do not extend or reduce skip budget other than through the resulting state.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-CHK-04</td><td><b>Backfill indication.</b> The UI SHOULD visually distinguish a check-in recorded on its own day from one backfilled later (compare <span class="mono">created_at</span> against the end of the diary day) so journaling stays honest without preventing late entries.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>FR-CHK-05</td><td><b>Skip budget feedback.</b> When viewing a habit for a month, the UI MUST show used and remaining skips for the current calendar month (per schedule effective that month) and display the server's 409/422 error cleanly when the budget is exhausted, suggesting “done” or leaving the day unrecorded.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-CHK-06</td><td><b>Today view.</b> The default signed-in screen MUST present the user's current diary day and show: (a) active habits expected today, with current schedule summary, today's check-in state and one-tap “done” / “skip” (amount input when measurable); (b) open tasks due today or overdue, with complete toggle; (c) the journal entry area for today; (d) milestone/target progress highlights. Paused, archived habits and habits under archived goals MUST NOT appear as expected. Loading SHOULD complete within the performance budget (NFR-PERF).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-CHK-07</td><td><b>History calendar.</b> Each habit MUST have a calendar/month view showing done, skipped, missed, paused and future days using the schedule versions in force, with navigation to previous/next months and day selection to edit a check-in.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-CHK-08</td><td><b>Conflict behaviour.</b> Because check-ins are last-write-wins per field set, simultaneous edits from two devices MUST converge to the last accepted write without creating duplicate rows; the UI SHOULD refetch after a 409 or conflict error and show the current stored value.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-8">4.8 Journal</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-JRN-01</td><td><b>One entry per day.</b> A user has at most one journal entry per diary day (primary key user + day). Saving MUST be an upsert; an empty or whitespace-only body MUST delete the entry rather than store a blank (database CHECK requires non-blank). Maximum body length SHOULD be enforced at the API (e.g. 20,000 characters).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-JRN-02</td><td><b>Day rules.</b> The default day is the user's current diary day. Journal entries for future diary days MUST be rejected (database trigger). Past days (backfill) and edits are allowed; <span class="mono">created_at</span> is preserved on update and <span class="mono">updated_at</span> refreshed.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-JRN-03</td><td><b>Browse.</b> The user MUST be able to open the journal for any past or current diary day and to browse a month view marking days with entries. Full-text search is deferred (IMP-09).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-JRN-04</td><td><b>Privacy.</b> Journal content MUST be visible only to its owner and MUST NEVER be included in requests to any AI provider unless the user explicitly opts in for that specific request; it MUST NOT be written to application logs or analytics.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-9">4.9 AI-assisted planning</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-AI-01</td><td><b>Explicit suggestions only.</b> The user MAY request suggestions from supported kinds (initial set: <span class="mono">plan_goal</span> — propose milestones/habits for a goal; <span class="mono">break_down_milestone</span> — propose tasks/habits; <span class="mono">suggest_habits</span>; extensible via <span class="mono">ai_requests.kind</span>). The API MUST return structured suggestions as proposals only; nothing is persisted to goals/habits/tasks until the user explicitly accepts each item. Accepted items are created through the normal validated domain endpoints.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AI-02</td><td><b>Request logging and cost accounting.</b> Every provider call MUST insert one <span class="mono">ai_requests</span> row with <span class="mono">user_id</span>, <span class="mono">kind</span> (non-blank, e.g. <span class="mono">plan_goal</span>), <span class="mono">model</span>, <span class="mono">input_tokens</span>, <span class="mono">output_tokens</span>, <span class="mono">cost_usd</span> (USD, numeric(12,6), non-negative) and <span class="mono">created_at</span>. Failed calls MUST be logged with null token/cost fields when usage is unknown. Logs MUST NOT contain prompt text, journal content or personal data.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AI-03</td><td><b>Per-user limits.</b> The API MUST enforce configurable per-user limits counted from <span class="mono">ai_requests</span>, e.g. at least: 20 requests per rolling 24 hours and 5 per minute per user (both across kinds and per high-cost kind as needed). Exceeded requests MUST return 429 with <span class="mono">Retry-After</span>. The query is supported by the (user_id, created_at) and (user_id, kind, created_at) indexes.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AI-04</td><td><b>Global cost guard.</b> The system SHOULD track spend per day/month from <span class="mono">ai_requests.cost_usd</span>, alert when a configurable budget threshold is reached, and disable non-essential AI calls when the hard cap is hit, returning a clear “temporarily unavailable” message.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>FR-AI-05</td><td><b>Privacy and data minimisation.</b> Requests MUST send only the context required for the chosen kind (goal title/description, habit definitions, etc.). Journal bodies and check-in details MUST NOT be sent unless the user opts in per request and the UI explains what will be transmitted. No direct identifiers (email, name, Google ID) are sent. The provider adapter SHOULD use zero-retention/no-training settings where offered.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AI-06</td><td><b>Failure handling.</b> Provider calls MUST have a timeout (default 30 s), bounded retries for transient failures, and a clear user-facing fallback; a provider outage MUST NOT block any non-AI feature. Output MUST be schema-validated before being shown as suggestions; invalid output is discarded gracefully.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-AI-07</td><td><b>Untrusted output.</b> AI output MUST be treated as untrusted content: render as text only, cap lengths and item counts, never auto-execute or auto-create records, never allow model output to choose internal IDs or SQL. Prompt-injection attempts in user text are contained to the single request.</td><td><span class="badge should">Should</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-10">4.10 Localization</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-I18N-01</td><td><b>English and French UI.</b> All user-facing UI strings, validation and error messages, emails/notices delivered by the product, and date/number formats MUST be available in <span class="mono">en</span> and <span class="mono">fr</span>. Dates are formatted from diary-date values without timezone shifting; timestamps are formatted in the user's timezone. Switching locale is immediate; the chosen locale persists in the user profile and is honoured on every page.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-I18N-02</td><td><b>No hard-coded text.</b> Server responses MUST carry stable machine-readable error codes alongside localized messages so clients can localize independently. User content (goal titles, journal text, habit units) is never translated.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-11">4.11 Data governance</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-DATA-01</td><td><b>Scheduled retention.</b> A daily job MUST delete expired sessions and MUST purge <span class="mono">ai_requests</span> rows older than the configured retention window (default 180 days; the cost/quota window is preserved as long as retention ≥ 35 days). The job MUST be idempotent, bounded in batches, log counts only (no PII) and alert on failure.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-DATA-02</td><td><b>Account deletion and cascade.</b> Account deletion MUST remove all user-owned data via the foreign-key cascade in one transaction (see FR-AUTH-09) and MUST be reflected in backups by the normal retention of backups (Section 8.2).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>FR-DATA-03</td><td><b>Export (deferred).</b> The user SHOULD eventually be able to export their data as JSON/CSV; this is a “Could” item for release 1.0 (IMP-07) and is listed so the data model stays export-friendly (all dates as ISO dates, IDs stable).</td><td><span class="badge could">Could</span></td></tr>
+  </tbody>
+</table>
+<!-- ============================== 5. BUSINESS RULES ============================== -->
+<h1 id="s5">5. Business rules and data integrity</h1>
+<p>The data layer is deliberately conservative: anything that can be decided from a single row or a simple cross-table lookup is enforced in PostgreSQL, so that bugs in the API, raw maintenance scripts, or a future second client cannot corrupt data. Rules that need request context or multi-step product decisions stay in the API and are listed in Section 5.3.</p>
+
+<h2 id="s5-1">5.1 Database-enforced invariants</h2>
+<table class="small-table">
+  <thead><tr><th style="width:12mm">ID</th><th>Rule</th><th style="width:62mm">Mechanism (migration 0_init)</th></tr></thead>
+  <tbody>
+    <tr><td>BR-01</td><td><span class="mono">users.locale</span> is <span class="mono">en</span> or <span class="mono">fr</span>; <span class="mono">check_ins.status</span> is <span class="mono">done</span> or <span class="mono">skipped</span>.</td><td>Native PostgreSQL enum types <span class="mono">locale</span>, <span class="mono">check_in_status</span>.</td></tr>
+    <tr><td>BR-02</td><td><span class="mono">users.timezone</span> must be an IANA timezone recognised by PostgreSQL.</td><td>Trigger <span class="mono">users_validate_timezone</span> → <span class="mono">enforce_valid_timezone()</span> checks <span class="mono">pg_timezone_names</span> on INSERT and UPDATE OF timezone.</td></tr>
+    <tr><td>BR-03</td><td>Email, titles (goal, milestone, habit, task), journal body, schedule unit and AI kind are not blank; <span class="mono">goal.year</span> ∈ 2026..2100.</td><td>Named CHECK constraints (e.g. <span class="mono">goals_year_range</span>, <span class="mono">habits_title_not_blank</span>).</td></tr>
+    <tr><td>BR-04</td><td>Session tokens are 64-character lowercase hex SHA-256 digests; <span class="mono">expires_at &gt; created_at</span>.</td><td>CHECK <span class="mono">sessions_token_hash_format</span> (regex), <span class="mono">sessions_expires_after_creation</span>.</td></tr>
+    <tr><td>BR-05</td><td>A habit or task can only reference a milestone that belongs to the same goal.</td><td>Composite FK <span class="mono">(milestone_id, goal_id) → milestones(id, goal_id)</span> supported by <span class="mono">UNIQUE (id, goal_id)</span>; <span class="mono">ON DELETE NO ACTION</span>.</td></tr>
+    <tr><td>BR-06</td><td>Deleting a milestone does not delete or block on its habits/tasks: they are kept under the goal with <span class="mono">milestone_id = NULL</span>.</td><td>BEFORE DELETE trigger <span class="mono">milestones_unlink_children</span> → <span class="mono">unlink_milestone_children()</span>; the NO ACTION FK then passes.</td></tr>
+    <tr><td>BR-07</td><td>Deleting a goal cascades to its milestones, tasks, habits, habit schedules and check-ins; deleting a user cascades to sessions, goals (and descendants), journal entries and AI requests.</td><td>Foreign keys <span class="mono">ON DELETE CASCADE</span>.</td></tr>
+    <tr><td>BR-08</td><td>A habit must have at least one schedule row; the first schedule determines the habit start date; deleting a habit's last schedule while the habit exists is rejected.</td><td>Deferred constraint triggers <span class="mono">habits_require_schedule</span> (AFTER INSERT ON habits) and <span class="mono">habit_schedules_keep_one</span> (AFTER DELETE ON habit_schedules).</td></tr>
+    <tr><td>BR-09</td><td>A schedule is measurable (unit and positive target both present) or yes/no (both NULL); <span class="mono">times_per_week</span> ∈ 1..7; <span class="mono">skips_per_month</span> ∈ 0..31; target &gt; 0.</td><td>CHECK constraints <span class="mono">habit_schedules_target_requires_unit</span>, <span class="mono">_unit_not_blank</span>, <span class="mono">_target_positive</span>, <span class="mono">_times_per_week_range</span>, <span class="mono">_skips_per_month_range</span>.</td></tr>
+    <tr><td>BR-10</td><td>The unit (or yes/no nature) of a habit is immutable for its lifetime.</td><td>Trigger <span class="mono">habit_schedules_validate</span> on INSERT/UPDATE rejects a differing unit, rejects changing unit on update and rejects moving a row to another habit.</td></tr>
+    <tr><td>BR-11</td><td>Check-in day is on/after the habit start and not after the user's current diary day.</td><td>BEFORE INSERT/UPDATE trigger <span class="mono">check_ins_validate</span> → <span class="mono">validate_check_in()</span> using <span class="mono">app_day(user.timezone)</span>.</td></tr>
+    <tr><td>BR-12</td><td>Measurable habit + done ⇒ amount &gt; 0 (non-null); measurable + skipped ⇒ amount NULL; yes/no habit ⇒ amount NULL always; amount never negative.</td><td><span class="mono">validate_check_in()</span> plus CHECK <span class="mono">check_ins_amount_non_negative</span>.</td></tr>
+    <tr><td>BR-13</td><td>At most <span class="mono">skips_per_month</span> skipped days per habit per calendar month of the diary day (schedule effective on that day), counting existing rows and the final state of the transaction.</td><td>Deferred constraint trigger <span class="mono">check_ins_enforce_skip_budget</span> → <span class="mono">enforce_skip_budget()</span> at commit; habit row <span class="mono">FOR UPDATE</span> lock in <span class="mono">validate_check_in()</span> serialises concurrent writers per habit.</td></tr>
+    <tr><td>BR-14</td><td>Journal entries cannot be dated after the user's current diary day.</td><td>Trigger <span class="mono">journal_entries_validate_day</span> → <span class="mono">validate_journal_day()</span>.</td></tr>
+    <tr><td>BR-15</td><td>AI request token counts and cost are non-negative; kind is non-blank.</td><td>CHECK constraints <span class="mono">ai_requests_*_non_negative</span>, <span class="mono">ai_requests_kind_not_blank</span>.</td></tr>
+    <tr><td>BR-16</td><td><span class="mono">updated_at</span> reflects the time of the last update even for raw SQL; <span class="mono">created_at</span> is never changed by the trigger.</td><td>BEFORE UPDATE trigger <span class="mono">touch_updated_at()</span> on users, goals, milestones, habits, tasks, check_ins and journal_entries.</td></tr>
+    <tr><td>BR-17</td><td>Duplicate data is structurally impossible: one session per token hash, one milestone/habit/task/goal per id, one schedule per (habit, day), one check-in per (habit, day), one journal entry per (user, day), unique Google identity, unique (id, goal_id).</td><td>Primary keys and unique constraints (list in Appendix A.3).</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s5-2">5.2 Diary-date formulas used by the API and jobs</h2>
+<pre>-- Current diary day (SQL; also app_day(tz) in the database):
+((now() AT TIME ZONE user.timezone) - interval '3 hours')::date
+
+-- Week of a diary day for weekly targets: ISO week (Monday start) in the date domain:
+date_trunc('week', diary_day)::date  -- Monday of that week</pre>
+<p>No application code may substitute the server's local date or UTC date for these formulas. Where the API needs the user's diary day it MUST call <span class="mono">SELECT app_day($1)</span> (or an equivalent, tested TypeScript helper) with the user's stored timezone.</p>
+
+<h2 id="s5-3">5.3 Application-enforced rules (API layer)</h2>
+<table class="small-table">
+  <thead><tr><th style="width:12mm">ID</th><th>Rule</th><th style="width:48mm">Where / failure</th></tr></thead>
+  <tbody>
+    <tr><td>BR-A1</td><td>Every query and mutation is scoped to the authenticated user through ownership chains; cross-user resource ids return 404.</td><td>Repository/service layer; tested per resource.</td></tr>
+    <tr><td>BR-A2</td><td>No new check-ins for archived habits or habits whose goal is archived; existing check-ins remain correctable. Paused days allow optional check-ins.</td><td>Check-in create path; 409 with code <span class="mono">habit_archived</span> / <span class="mono">goal_archived</span>.</td></tr>
+    <tr><td>BR-A3</td><td>New schedule versions must have <span class="mono">effective_from</span> ≥ current diary day; only the version with <span class="mono">effective_from</span> = current diary day may be corrected in place during that day. Past versions are immutable.</td><td>Schedule endpoints; 422 <span class="mono">schedule_effective_in_past</span>.</td></tr>
+    <tr><td>BR-A4</td><td>Blank or whitespace-only journal body deletes the entry; body length caps and all text length caps are enforced before hitting the database.</td><td>Journal/task/goal/habit validators.</td></tr>
+    <tr><td>BR-A5</td><td>Goal year defaults to the year of the user's current diary day; UI renders dates relative to the diary day, not the browser's clock.</td><td>Domain services; shared date helper.</td></tr>
+    <tr><td>BR-A6</td><td>Deleting a goal/habit/account requires explicit confirmation UI; archive is offered as the reversible alternative.</td><td>Web client + endpoints requiring a confirmation flag are optional; UX requirement.</td></tr>
+    <tr><td>BR-A7</td><td>AI limits: per-user windows counted from <span class="mono">ai_requests</span>; global monthly budget checked before provider call; one request in flight per user at a time (advisory lock or unique in-progress marker) to prevent parallel overspend.</td><td>AI service; 429 / 503.</td></tr>
+    <tr><td>BR-A8</td><td>All database errors caused by user input (check violation, FK violation, unique violation, invalid enum value, trigger <span class="mono">RAISE</span>) are translated into consistent 4xx responses with stable error codes; raw SQL text is never returned.</td><td>Central error mapper; see Section 7.3.</td></tr>
+    <tr><td>BR-A9</td><td>Lists are paginated (default 20, max 100 items) and never return unbounded data; export-like operations use streaming or background jobs (future).</td><td>API pagination helper.</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================== 6. NON-FUNCTIONAL REQUIREMENTS ============================== -->
+<h1 id="s6">6. Non-functional requirements</h1>
+<p>Targets are for release 1.0 at the assumed initial scale (Section 2.3, A3). They are measurable and must be verified before launch (Section 9.4). “p95” means the 95th percentile of successful requests measured server-side excluding client network time.</p>
+
+<h2 id="s6-1">6.1 Security</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-SEC-01</td><td><b>Transport security.</b> All production traffic (browser↔API, API↔database, API↔AI provider) MUST use TLS 1.2+ (prefer 1.3). HSTS enabled with a reasonable max-age; HTTP requests redirect to HTTPS. Cookies marked Secure.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-02</td><td><b>Credential handling.</b> Google ID tokens MUST be verified server-side; the Google client secret and AI provider keys MUST live only in a secret manager or encrypted environment configuration, never in source, client bundles, logs or error messages. Secrets rotation procedure documented.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-03</td><td><b>Session security.</b> Tokens are ≥ 256-bit random values stored only as SHA-256 hashes; cookies are HttpOnly, Secure, SameSite; session expiry enforced server-side; sign-out deletes the row; expired rows purged daily. No session fixation (new token on each sign-in).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-04</td><td><b>Authorisation by construction.</b> Every data-access query MUST include the ownership constraint; a checklist + integration tests cover IDOR for every resource type (goal, milestone, habit, schedule, check-in, task, journal, AI). 404 for foreign resources.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-05</td><td><b>Input validation and injection safety.</b> All request bodies/params validated against schemas with length/range limits; database access only via Prisma parameterised queries or parameterised raw SQL. No string-concatenated SQL. Output encoding prevents XSS; AI output rendered as text.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-06</td><td><b>CSRF, XSS, clickjacking baseline.</b> Cookie-authenticated mutating requests verified (SameSite + Origin check or token); Content-Security-Policy restricts scripts to self + Google Identity origins; X-Content-Type-Options nosniff; Referrer-Policy strict-origin-when-cross-origin; frame-ancestors none (or X-Frame-Options DENY).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-07</td><td><b>Rate limiting and abuse.</b> Authentication endpoints and sign-in callbacks rate-limited per IP; AI endpoints per user (FR-AI-03); generic write endpoints protected against runaway loops (per-session/IP limits). Limit breaches return 429 with Retry-After.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-08</td><td><b>Least-privilege database access.</b> The application connects with a role that owns only the application schema objects it needs (no superuser, no CREATEROLE/CREATEDB); migrations run under a separate deploy role if available. No direct public network exposure of PostgreSQL; TLS to database required.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-09</td><td><b>Safe logging.</b> Logs MUST NOT contain session tokens, cookies, Google ID tokens, Authorization headers, journal bodies, check-in notes or AI prompts. User ids may be logged as opaque identifiers. Log retention defined and enforced by the platform.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-10</td><td><b>Dependency and secret hygiene.</b> Dependencies pinned (lockfile committed), automated vulnerability scanning in CI, Dependabot/renovate or equivalent, secret scanning on the repository; no secrets committed in <span class="mono">.env.example</span> or fixtures.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-SEC-11</td><td><b>Security review and testing.</b> Before public launch: threat-model review of auth, AI and data flows; OWASP ASVS L1/L2 self-assessment; automated DAST or a lightweight penetration test; findings with severity high/critical fixed before launch.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-SEC-12</td><td><b>Account enumeration.</b> Error messages for sign-in and profile actions MUST NOT reveal whether another user's email/google_sub exists; uniqueness conflicts are reported generically.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s6-2">6.2 Privacy and compliance</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-PRV-01</td><td><b>Data minimisation.</b> Collect only Google identity data needed (sub, email, name), user-entered goals/habits/journal and operational logs. No tracking pixels, no advertising identifiers, no location tracking. Journal content is never used for analytics or model training.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PRV-02</td><td><b>Lawful basis and notices.</b> Publish a privacy notice (en/fr) explaining what is stored, why, where, retention, processors (Google, AI provider, hosting), and user rights, consistent with Cameroon's Law No. 2010/012 on cybersecurity and cybercriminality (as applicable) and GDPR-aligned practice. Obtain explicit consent for AI processing of user-selected content where required.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PRV-03</td><td><b>Data subject rights.</b> Support access/correction via profile and content editing, permanent account deletion in-product (FR-AUTH-09), and a documented contact channel for other requests answered within 30 days. Data export planned (IMP-07).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PRV-04</td><td><b>Encryption.</b> TLS in transit everywhere; storage encrypted at rest by the hosting platform (managed disk encryption or equivalent). Backups encrypted and access-controlled.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PRV-05</td><td><b>Retention schedule.</b> Sessions: deleted on expiry or sign-out, cleanup daily. AI request metadata: default 180 days. Journal, goals, habits, check-ins: retained until user deletes them or the account. Application logs: 30–90 days depending on platform. Backups: per Section 8.2.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PRV-06</td><td><b>AI data flow controls.</b> No journal/private text without opt-in; no direct identifiers sent to providers; provider chosen must offer no-training/zero-retention guarantees or equivalent contractual terms; AI provider sub-processor listed in the privacy notice; kill-switch disables AI features without deployment.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PRV-07</td><td><b>Breach readiness.</b> Written incident response steps (Section 8.5) including assessment, containment, notification obligations and post-incident review; contact channel published.</td><td><span class="badge should">Should</span></td></tr>
+  </tbody>
+</table>
+<h2 id="s6-3">6.3 Performance and scalability</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-PERF-01</td><td><b>API latency.</b> Under the assumed load (A3), p95 server-side latency MUST be ≤ 300 ms for read endpoints (Today view, lists, habit history) and ≤ 500 ms for typical writes (goal/habit/task CRUD, check-in upsert, journal save). AI suggestion calls are exempt from this budget but MUST meet the provider timeout rule (FR-AI-06).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PERF-02</td><td><b>Page readiness.</b> The Today view MUST become interactive (LCP) within 2.0 s on a mid-range mobile device over 4G and within 1.0 s on desktop broadband, under the assumed load, excluding third-party Google script load time.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-PERF-03</td><td><b>Database efficiency.</b> Every user-facing query MUST use an index or a bounded primary-key lookup; no sequential scans on tables expected to exceed 10,000 rows (except tiny lookup/admin jobs). Today view and habit history MUST be bounded to the user's habits/days (no full-table scans). Query plans reviewed for the test suite's sample data.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PERF-04</td><td><b>Scalability headroom.</b> The API MUST be stateless (sessions in database) so multiple instances can run behind a load balancer. Connection pooling (PgBouncer or driver pool) MUST be used; the schema and indexes support vertical scaling to at least 10× the assumed load without schema change. Data volumes beyond that trigger the archival/partitioning backlog (IMP-19).</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-PERF-05</td><td><b>Payload and pagination.</b> List endpoints paginate (default 20, max 100) and return only fields needed by the screen; responses support gzip/brotli compression. Today view MUST be one or a small fixed number of API calls (no per-habit N+1 requests from the client).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-PERF-06</td><td><b>Writes under contention.</b> Check-in writes serialize only per habit (row lock), not per user or globally; p95 under 50 concurrent check-in writers on distinct habits remains within NFR-PERF-01. Skip-budget correctness under concurrency is verified by a test (T-12).</td><td><span class="badge should">Should</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s6-4">6.4 Availability, backup and disaster recovery</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-AVL-01</td><td><b>Service availability.</b> Target monthly availability of the API and web client: 99.5% in release 1.0 (excluding announced maintenance and third-party Google/AI outages). Single-region deployment with managed PostgreSQL and automated failover where available; health endpoint <span class="mono">/healthz</span> checks process and database connectivity.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-AVL-02</td><td><b>Backups.</b> Automated daily full logical/physical backups plus transaction log (WAL) archiving for point-in-time recovery where the platform supports it; backup retention ≥ 30 days for daily snapshots; backups stored in a separate location/account and encrypted.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-AVL-03</td><td><b>Recovery objectives.</b> RPO ≤ 24 h (≤ 15 min with PITR); RTO ≤ 4 h for full service restoration. Restore procedure documented and rehearsed at least quarterly (restore into an isolated database, run smoke checks including <span class="mono">scripts/test-schema.sh</span>-style sanity queries).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-AVL-04</td><td><b>Graceful degradation.</b> If the AI provider or Google's JWKS endpoint is slow/unavailable: non-dependent features stay available; sign-in attempts show a clear retry message; no partial writes persist (transactions). Database outage returns 503 with Retry-After and does not expose stack traces.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-AVL-05</td><td><b>Maintenance and migrations.</b> Schema changes deploy during low-traffic windows using backward-compatible expand/contract steps (add nullable column → backfill → switch reads/writes → drop old column in a later release). No destructive migration runs automatically on application start; <span class="mono">prisma migrate deploy</span> is an explicit deployment step with a tested rollback/forward-fix plan; a database snapshot is taken before every production migration.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s6-5">6.5 Reliability and data integrity</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-REL-01</td><td><b>Transactional writes.</b> Multi-row domain operations (habit + first schedule, milestone reorder, account deletion, accepting an AI multi-item suggestion set) MUST execute in a single database transaction. Nested Prisma creates/updates are used where applicable. No partial writes on validation failure.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-REL-02</td><td><b>Constraint enforcement is not optional.</b> Application code MUST NOT attempt to bypass database invariants (disabling triggers, superuser session settings, <span class="mono">session_replication_role</span>). User-caused constraint errors are expected validation paths mapped to 4xx (BR-A8).</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-REL-03</td><td><b>Idempotent, safe operations.</b> Check-in and journal saves use upsert; session cleanup and AI retention jobs are idempotent and safe to re-run; reordering milestones is atomic. Duplicate client retries of the same request MUST NOT create duplicates.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-REL-04</td><td><b>Time correctness.</b> All server timestamps come from the database/server clock in UTC; diary-day logic is centralised in <span class="mono">app_day()</span> and one shared helper. Tests MUST cover the 03:00 boundary and users in at least two timezones (e.g. <span class="mono">Africa/Douala</span>, <span class="mono">Europe/Paris</span>, <span class="mono">America/New_York</span>).</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s6-6">6.6 Observability</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-OBS-01</td><td><b>Structured logs.</b> JSON logs with timestamp, level, request id, route, status, duration, user id (opaque) where authenticated; no secrets or private content (NFR-SEC-09). Errors include stack traces only in server logs.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-OBS-02</td><td><b>Metrics.</b> Export request rate, error rate by status class, latency histograms (p50/p95/p99), database connection/query latency, job run outcomes, AI call count/tokens/cost by kind. Dashboards for API health, database health and AI spend.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-OBS-03</td><td><b>Alerting.</b> Alerts for: error rate above threshold, p95 latency breach, database unavailable or disk &gt; 80%, failed backup, failed cleanup/retention job, AI spend above budget thresholds, repeated 5xx spikes. Alert routing to on-call or monitored inbox documented.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-OBS-04</td><td><b>Tracing and correlation.</b> Every request carries a generated request id propagated to logs and error reports; error-tracking tool (e.g. Sentry-compatible) captures unhandled exceptions with release/version tags.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-OBS-05</td><td><b>Audit trail via logs.</b> Administrative or manual database interventions are recorded (who/when/why) outside the app tables; user-facing destructive actions (account deletion, goal deletion) emit an audit log line (without content).</td><td><span class="badge should">Should</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s6-7">6.7 Accessibility and user experience</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-UX-01</td><td><b>WCAG 2.1 AA.</b> All core flows (sign-in, Today view, goal/milestone/task CRUD, habit and schedule editing, check-in, calendar, journal, profile) MUST meet WCAG 2.1 level AA: sufficient contrast, visible focus, full keyboard operability, form labels and error association, semantic landmarks and headings, status messages announced to assistive technology. Automated axe checks in CI plus manual screen-reader pass.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-UX-02</td><td><b>Responsive mobile-first.</b> Layouts usable from 320 px width upward; touch targets ≥ 44×44 px for primary actions (check-in, save); no horizontal scrolling at 320 px; safe-area insets handled. Primary flows fully usable one-handed on a phone.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-UX-03</td><td><b>Feedback and resilience.</b> Every mutation shows pending, success and failure states; network errors are recoverable without losing typed input (client preserves drafts locally for journal/forms); validation errors appear inline next to fields and as a summary; reduced-motion preference respected.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-UX-04</td><td><b>Language and tone.</b> Copy is non-judgmental about missed habits and consistent across en/fr; destructive actions use explicit confirmations; empty states explain what to do next.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-UX-05</td><td><b>Performance perception.</b> Skeleton loaders or optimistic updates for Today and lists; no blocking spinner over 300 ms for navigation; offline banner when the browser reports no connection.</td><td><span class="badge should">Should</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s6-8">6.8 Localization and compatibility</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-I18N-01</td><td><b>Locale completeness.</b> 100% of user-facing strings exist in both <span class="mono">en</span> and <span class="mono">fr</span>; missing-key fallback logs a warning in development; pluralisation and date/number formatting use the platform Intl APIs or equivalent; language switch persists and affects server emails/messages via <span class="mono">users.locale</span>.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-I18N-02</td><td><b>Timezone correctness.</b> Dates never shift across timezone boundaries when displayed (diary dates formatted as date-only in UTC/date domain; timestamps converted with user timezone). DST transitions in user timezones handled by IANA rules, tested for Europe/Paris and America/New_York.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-COMP-01</td><td><b>Browsers.</b> Latest two stable versions of Chrome, Edge, Firefox and Safari (desktop and mobile Safari/Chrome on Android), at 320 px and up. Progressive enhancement for non-critical animations. No reliance on deprecated browser APIs.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-COMP-02</td><td><b>API compatibility.</b> JSON over HTTPS with UTF-8; API versioned under <span class="mono">/v1</span>; additive changes allowed within v1, breaking changes require v2 and a deprecation window of at least one release; documented with an OpenAPI 3.1 description generated/maintained alongside code.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-COMP-03</td><td><b>Clock/time source.</b> The application does not depend on client clock for diary-day writes; clients send explicit dates only when intentionally backfilling/editing. Database server clock is the single time source for <span class="mono">now()</span>; NTP-synchronised hosts required.</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s6-9">6.9 Maintainability and quality</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-MNT-01</td><td><b>Typed codebase.</b> TypeScript strict mode for API and client; generated Prisma client used for all schema access; no <span class="mono">any</span> at module boundaries; shared zod/valibot schemas or equivalent for input validation and client/server parity.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-MNT-02</td><td><b>Migration discipline.</b> Every schema change is a new migration committed with its SQL; <span class="mono">0_init</span> is immutable once released to any shared environment (this release resets it before first deployment). CI runs: <span class="mono">prisma validate</span>, <span class="mono">prisma migrate diff --exit-code</span> from the migrated database to <span class="mono">schema.prisma</span>, <span class="mono">scripts/test-schema.sh</span>, and generated-client type check. No <span class="mono">db push</span> anywhere.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-MNT-03</td><td><b>Test coverage baseline.</b> Unit tests for date/streak/validation helpers; API integration tests for every FR group against a real PostgreSQL test database (migration applied); browser E2E for the critical journey (sign in → create goal → habit with schedule → check-in → skip → journal → delete account); the 73 existing schema invariant checks stay green. Target ≥ 70% line coverage on API domain code and 100% of database invariants exercised.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-MNT-04</td><td><b>Documentation.</b> README, this SRS, OpenAPI contract, ADRs for significant choices (auth, AI provider, background jobs, deployment) and runbooks for restore, incident response and rotation of secrets and AI kill-switch.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-MNT-05</td><td><b>Code conventions.</b> Formatter and linter enforced in CI; consistent error-code catalogue; shared date helper; environment configuration validated at boot (fail fast on missing/malformed env vars); conventional commits or equivalent changelog.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-MNT-06</td><td><b>Environment parity.</b> Development, test, staging and production use the same PostgreSQL major version and migration path; seed/fixture data only in non-production; staging mirrors production configuration (except secrets/scales).</td><td><span class="badge must">Must</span></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s6-10">6.10 Cost efficiency</h2>
+<table class="req">
+  <thead><tr><th>ID</th><th>Requirement</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-COST-01</td><td><b>AI spend control.</b> Per-user limits (FR-AI-03) plus per-day/week/month global budgets with alert thresholds (50/80/100%) and automatic disabling at the hard cap (FR-AI-04). Prompt input truncated to configured maximum tokens; low-cost model default; usage recorded per call.</td><td><span class="badge must">Must</span></td></tr>
+    <tr><td>NFR-COST-02</td><td><b>Infrastructure right-sizing.</b> Single small managed PostgreSQL instance and a single stateless application instance are sufficient for 1.0; scaling decisions driven by metrics rather than guesswork. Log retention bounded; AI request rows pruned on schedule.</td><td><span class="badge should">Should</span></td></tr>
+    <tr><td>NFR-COST-03</td><td><b>Cost transparency.</b> Monthly cost report (hosting + AI) produced from provider consoles or billing exports; AI cost per active user and per kind reviewed monthly against budget.</td><td><span class="badge could">Could</span></td></tr>
+  </tbody>
+</table>
+<!-- ============================== 7. EXTERNAL INTERFACES ============================== -->
+<h1 id="s7">7. External interfaces and API conventions</h1>
+
+<h2 id="s7-1">7.1 Google Identity (OpenID Connect)</h2>
+<ul>
+  <li><b>Flow.</b> Browser obtains an ID token (JWT) via Google Identity Services; sends it to <span class="mono">POST /v1/auth/google</span> over TLS. The server verifies it with Google's published JWKS (cached with sensible TTL and refresh on unknown key id).</li>
+  <li><b>Verification checks:</b> valid RS256 signature; <span class="mono">iss</span> is <span class="mono">accounts.google.com</span> or <span class="mono">https://accounts.google.com</span>; <span class="mono">aud</span> equals the configured client id; <span class="mono">exp</span> is in the future with small clock skew; <span class="mono">email_verified</span> is true; <span class="mono">sub</span> is non-empty and stable.</li>
+  <li><b>Mapping.</b> <span class="mono">sub → users.google_sub</span> (unique); <span class="mono">email → users.email</span>; <span class="mono">name → users.name</span>. See FR-AUTH-01/02. No Google refresh tokens or access tokens are stored.</li>
+  <li><b>Failure modes.</b> Invalid token → 401 with a generic message; Google JWKS unreachable → 503; user denied consent → client-side message. Sign-in callback endpoints rate-limited.</li>
+</ul>
+
+<h2 id="s7-2">7.2 AI provider</h2>
+<ul>
+  <li><b>Adapter.</b> Server-side only. Request shape: <span class="mono">{ kind, context }</span> where <span class="mono">context</span> is a minimal, documented, JSON-serialisable structure per kind (e.g. for <span class="mono">plan_goal</span>: title, description, year, locale). Response: structured suggestions validated against a JSON schema, plus usage <span class="mono">{ model, inputTokens, outputTokens }</span>.</li>
+  <li><b>Contract.</b> Timeout 30 s; at most one retry for 429/5xx/network with jitter backoff; total attempt time bounded; failures logged to <span class="mono">ai_requests</span> with null usage where unknown; provider response IDs not stored. Cost computed from a maintained price table (USD per million tokens) with 6-decimal precision.</li>
+  <li><b>Safety.</b> System prompt fixes the task and output schema; user-supplied text is delimited as untrusted content; no secrets or other users' data in prompts; outputs never executed; no journal content without explicit per-request opt-in (FR-AI-05).</li>
+  <li><b>Kill switch.</b> Environment flag disables AI endpoints (503 with friendly message) without redeploying code.</li>
+</ul>
+
+<h2 id="s7-3">7.3 HTTP API conventions</h2>
+<table class="small-table">
+  <thead><tr><th style="width:34mm">Aspect</th><th>Convention</th></tr></thead>
+  <tbody>
+    <tr><td>Base path &amp; format</td><td><span class="mono">/v1/...</span>, JSON request/response (UTF-8), HTTP semantics (GET/POST/PATCH/PUT/DELETE). Dates as <span class="mono">YYYY-MM-DD</span>; instants as ISO-8601 UTC with milliseconds/microseconds.</td></tr>
+    <tr><td>Authentication</td><td>Session cookie (FR-AUTH-04). <span class="mono">POST /v1/auth/google</span> and <span class="mono">GET /healthz</span> are public; everything else requires a valid session.</td></tr>
+    <tr><td>Error body</td><td><span class="mono">{ "error": { "code": "stable_machine_code", "message": "localized human message", "details": { ... } } }</span>. <span class="mono">details</span> may hold field errors (e.g. <span class="mono">fieldErrors</span>) or contextual info such as remaining skips — never SQL or stack traces.</td></tr>
+    <tr><td>Status codes</td><td>200/201 success; 204 no content (delete); 400 malformed JSON; 401 unauthenticated; 404 not found (including foreign resources); 409 conflict/state (e.g. archived habit, duplicate effective date); 422 validation/business-rule failure (with stable code such as <span class="mono">skip_budget_exhausted</span>, <span class="mono">checkin_before_start</span>, <span class="mono">checkin_in_future</span>, <span class="mono">amount_required</span>, <span class="mono">amount_not_allowed</span>, <span class="mono">unit_immutable</span>); 429 rate limit; 500 unexpected; 503 dependency/db unavailable.</td></tr>
+    <tr><td>Idempotency</td><td>Check-in and journal saves are upserts (PUT semantics on the composite key). Clients SHOULD send explicit target day; default is server-derived current diary day.</td></tr>
+    <tr><td>Pagination</td><td>Query params <span class="mono">limit</span> (default 20, max 100) and <span class="mono">cursor</span> (opaque) for lists; response <span class="mono">{ items, nextCursor }</span>. Simple small lists (milestones of one goal, schedule versions of one habit) may return bounded arrays without pagination.</td></tr>
+    <tr><td>Localization</td><td>Server messages localized using the user's <span class="mono">locale</span>; <span class="mono">Accept-Language</span> may be used for unauthenticated responses. Stable error codes independent of locale.</td></tr>
+    <tr><td>Security headers</td><td>CSP, HSTS, nosniff, referrer policy, frame denial, cache-control no-store for authenticated JSON.</td></tr>
+  </tbody>
+</table>
+
+<h3>Resource map (indicative; OpenAPI is authoritative)</h3>
+<table class="small-table">
+  <thead><tr><th style="width:48mm">Resource group</th><th>Representative operations</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">/v1/auth/google</span>, <span class="mono">/v1/auth/logout</span></td><td>Sign in with Google ID token (creates session cookie); sign out current session. Optional <span class="mono">/v1/auth/sessions</span> list/revoke.</td></tr>
+    <tr><td><span class="mono">/v1/me</span></td><td>Get profile; update name/timezone/locale; delete account (confirmation body <span class="mono">{"confirm":"DELETE"}</span>).</td></tr>
+    <tr><td><span class="mono">/v1/goals</span>, <span class="mono">/v1/goals/:id</span></td><td>List (year, archived, cursor), create, detail, update, archive/unarchive, delete.</td></tr>
+    <tr><td><span class="mono">/v1/goals/:goalId/milestones</span>, <span class="mono">/v1/milestones/:id</span></td><td>List, create, update (incl. completion), reorder (atomic list), delete (unlinks children).</td></tr>
+    <tr><td><span class="mono">/v1/goals/:goalId/tasks</span>, <span class="mono">/v1/tasks/:id</span></td><td>List/filter (milestone, status, due), create, update (incl. completion/milestone), delete.</td></tr>
+    <tr><td><span class="mono">/v1/goals/:goalId/habits</span>, <span class="mono">/v1/habits/:id</span></td><td>List, create with first schedule, detail with current schedule/statistics, update title/milestone, archive/unarchive, delete, list schedule versions.</td></tr>
+    <tr><td><span class="mono">/v1/habits/:id/schedules</span></td><td>Add new version (effectiveFrom, fields); update the version effective today (today-correction only); fetch applicable schedule for a day.</td></tr>
+    <tr><td><span class="mono">/v1/habits/:id/check-ins</span>, <span class="mono">/v1/check-ins/:habitId/:day</span></td><td>Upsert for day (done/skipped, amount), get one, delete one, list range for habit (calendar/history).</td></tr>
+    <tr><td><span class="mono">/v1/today</span></td><td>Aggregate read model for the user's current diary day: expected habits with today's check-in, open tasks due today/overdue, journal entry, progress highlights.</td></tr>
+    <tr><td><span class="mono">/v1/journal/:day</span>, <span class="mono">/v1/journal</span></td><td>Get by day; upsert for day; delete; list month/day markers (bounded range).</td></tr>
+    <tr><td><span class="mono">/v1/ai/suggestions</span></td><td>POST <span class="mono">{kind, context, consentJournal?: boolean}</span> → proposals (not persisted); respects limits, logs request, handles provider errors.</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================== 8. DATA MANAGEMENT ============================== -->
+<h1 id="s8">8. Data management and operations</h1>
+
+<h2 id="s8-1">8.1 Change control and migration practice</h2>
+<ul>
+  <li><b>Single source of truth.</b> <span class="mono">prisma/migrations</span> is authoritative for the database shape; <span class="mono">schema.prisma</span> must always match the migrated database. CI verifies with <span class="mono">prisma migrate deploy</span> on a clean database and <span class="mono">prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code</span>.</li>
+  <li><b>Schema changes.</b> Author in <span class="mono">schema.prisma</span> and hand-written SQL as needed; generate a new timestamped migration (never edit an applied migration). On production, apply with <span class="mono">prisma migrate deploy</span> in a controlled release step after taking a snapshot; expanding changes (nullable columns, new tables) ship before code that depends on them; destructive cleanup ships one release later.</li>
+  <li><b>Prisma 7 specifics.</b> Generator <span class="mono">prisma-client</span> writes TypeScript to <span class="mono">generated/prisma</span> (git-ignored, built at install/build time); runtime uses a driver adapter (<span class="mono">@prisma/adapter-pg</span>); CLI configuration lives in <span class="mono">prisma.config.ts</span> which loads <span class="mono">.env</span> via <span class="mono">dotenv</span>. Versions are pinned (7.10.1 at baseline).</li>
+  <li><b>Change control.</b> After approval of this baseline, changes to scope or Must requirements go through a short change note (issue/PR description referencing the requirement ID) approved by the product owner; the SRS version increments and revision history is updated.</li>
+</ul>
+
+<h2 id="s8-2">8.2 Data lifecycle and backups</h2>
+<table class="small-table">
+  <thead><tr><th style="width:38mm">Data</th><th>Lifecycle</th><th style="width:44mm">Backup / recovery</th></tr></thead>
+  <tbody>
+    <tr><td>User content (goals, milestones, habits, schedules, check-ins, tasks, journal)</td><td>Kept until deleted by the user; goal/habit delete cascades as documented; account delete wipes everything in one transaction. No soft-delete in 1.0.</td><td>Included in daily backups + WAL/PITR; restore drill verifies data.</td></tr>
+    <tr><td>Sessions</td><td>Created on sign-in; deleted on sign-out and by daily cleanup after expiry. Short-lived, sensitive hash only.</td><td>In backups (they expire naturally); restored sessions may need re-login after a long outage — acceptable.</td></tr>
+    <tr><td>AI request metadata</td><td>Inserted per call; purged by daily job after 180 days (configurable through environment). No prompt/response content stored.</td><td>In backups until backup expiry; retention job repeats after restore.</td></tr>
+    <tr><td>Application logs</td><td>Platform retention 30–90 days, access-controlled; no PII/content (NFR-SEC-09).</td><td>Not restored as part of product recovery.</td></tr>
+    <tr><td>Database backups</td><td>Retention ≥ 30 days daily; encrypted; stored separately.</td><td>RPO ≤ 24 h (≤ 15 min with PITR); RTO ≤ 4 h; quarterly restore rehearsal.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s8-3">8.3 Background jobs</h2>
+<table class="small-table">
+  <thead><tr><th style="width:42mm">Job</th><th>Schedule &amp; behaviour</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">cleanup_expired_sessions</span></td><td>Daily (or hourly) at low load: <span class="mono">DELETE FROM sessions WHERE expires_at &lt; now()</span> in batches using <span class="mono">sessions_expires_at_idx</span>; logs deleted count; idempotent.</td></tr>
+    <tr><td><span class="mono">purge_ai_requests</span></td><td>Daily: delete <span class="mono">ai_requests</span> older than retention (default 180 days) in bounded batches; logs counts; idempotent.</td></tr>
+    <tr><td>Future jobs (Section 10)</td><td>Reminder dispatch, weekly digest, export generation, analytics rollups — to be added with the same runner, locking and alerting conventions.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s8-4">8.4 Environments and configuration</h2>
+<ul>
+  <li><b>Environments:</b> local development (Docker/PostgreSQL 16+), CI (ephemeral PostgreSQL), staging (production-like), production. No production data copied to lower environments.</li>
+  <li><b>Configuration:</b> validated at startup; required variables include <span class="mono">DATABASE_URL</span>, Google client id, session lifetime, AI provider key/model/kill-switch, AI budget thresholds, retention days, cookie domain. <span class="mono">.env</span> is git-ignored; <span class="mono">.env.example</span> documents shape only.</li>
+  <li><b>Deployment:</b> immutable build artifacts; migrations run as an explicit pre-deploy step from a trusted runner; application rollback is safe for expand-only migrations; destructive steps require a forward fix.</li>
+</ul>
+
+<h2 id="s8-5">8.5 Incident response</h2>
+<ol>
+  <li><b>Detect</b> via alerts/error tracking or user report; assign incident owner; open an incident channel/log.</li>
+  <li><b>Contain:</b> disable a failing feature with the AI kill-switch or feature flag when possible; roll back the application release if it is the cause; never “fix” by editing production rows ad hoc without a recorded, reviewed script.</li>
+  <li><b>Communicate:</b> status message to affected users if availability or data is impacted; keep facts only.</li>
+  <li><b>Assess personal-data impact</b> (journal/habits content is sensitive) and follow notification obligations per NFR-PRV-07.</li>
+  <li><b>Recover</b> from fixed release or backup restore per runbook; verify with smoke checks (health, sign-in, Today, check-in write, journal save).</li>
+  <li><b>Review</b> blameless post-incident write-up within five working days with actions tracked to closure.</li>
+</ol>
+
+<!-- ============================== 9. VERIFICATION ============================== -->
+<h1 id="s9">9. Verification and acceptance</h1>
+
+<h2 id="s9-1">9.1 Test strategy</h2>
+<table class="small-table">
+  <thead><tr><th style="width:32mm">Level</th><th>Scope</th><th style="width:44mm">Tooling (indicative)</th></tr></thead>
+  <tbody>
+    <tr><td>Database invariants</td><td>Migration applies to clean PostgreSQL 16; zero drift vs Prisma schema; every accept/reject path for constraints and triggers; cascade and unlink behaviour.</td><td><span class="mono">scripts/test-schema.sh</span> (73 checks, already passing), CI job.</td></tr>
+    <tr><td>Unit tests</td><td>Diary-day helper, streak/progress calculations, validation schemas, error mapping, cost calculation, pagination cursors.</td><td>Vitest/Jest equivalent.</td></tr>
+    <tr><td>API integration</td><td>Real HTTP server + real PostgreSQL per run (migrated); auth mocked or signed test tokens for Google verification seam; ownership tests per resource; all FR error codes; concurrency tests for skip budget and check-in upserts.</td><td>Supertest/fetch + test database; parallel-safe isolation by schema/user.</td></tr>
+    <tr><td>Contract</td><td>OpenAPI validates implemented routes and responses; client types generated or checked against schema.</td><td>OpenAPI 3.1 + Spectral/schema tests.</td></tr>
+    <tr><td>End-to-end</td><td>Critical journey and edge journeys in both locales, mobile viewport, keyboard-only path; accessibility scan.</td><td>Playwright (Chromium/WebKit), axe-core.</td></tr>
+    <tr><td>Non-functional</td><td>Load test of Today/check-in endpoints at assumed load; security headers/CSP check; dependency scan; restore drill; Lighthouse budgets.</td><td>k6/autocannon, OWASP ZAP baseline, Lighthouse CI.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s9-2">9.2 Already verified in the baseline</h2>
+<div class="callout ok">
+  <span class="title">Baseline evidence (Phase 0)</span>
+  <ul>
+    <li><span class="mono">npx prisma validate</span> and <span class="mono">npx prisma generate</span> succeed with Prisma 7.10.1 (generator <span class="mono">prisma-client</span>, adapter <span class="mono">@prisma/adapter-pg</span>).</li>
+    <li><span class="mono">npx prisma migrate deploy</span> applies <span class="mono">0_init</span> to a clean PostgreSQL 16 database; <span class="mono">prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code</span> reports <b>No difference detected</b>.</li>
+    <li>A Prisma Client smoke run exercised nested habit+schedule creation, check-in upsert, journal upsert, schedule versioning, AI request creation, milestone delete-unlink and the rejection of a habit without a schedule.</li>
+    <li><span class="mono">scripts/test-schema.sh</span> passes all <b>73</b> invariant checks (see Appendix B for coverage).</li>
+  </ul>
+</div>
+
+<h2 id="s9-3">9.3 Mandatory integration test matrix (to implement with the API)</h2>
+<table class="small-table">
+  <thead><tr><th style="width:11mm">Test</th><th>Scenario (API level unless noted)</th><th style="width:50mm">Expected result</th></tr></thead>
+  <tbody>
+    <tr><td>T-01</td><td>Create habit with valid schedule in one request; invalid habit titles; invalid frequency/target/skips.</td><td>201 with nested schedule; 422 stable codes for each field; no partial rows left on failure.</td></tr>
+    <tr><td>T-02</td><td>Create habit while omitting schedule (direct SQL) / delete only schedule.</td><td>Rejected at commit (already covered by schema suite).</td></tr>
+    <tr><td>T-03</td><td>Add schedule version changing unit; change unit on existing version.</td><td>409/422 <span class="mono">unit_immutable</span>; same-unit change succeeds with new effective date.</td></tr>
+    <tr><td>T-04</td><td>Insert schedule version with effective date before today; correct today's version.</td><td>Past effective rejected; today's version update accepted; past rows unchanged.</td></tr>
+    <tr><td>T-05</td><td>Check-in upsert on today's diary day for measurable habit (done with amount, skip), repeated upsert; created_at unchanged, updated_at increases.</td><td>Single row per (habit, day); correct amounts; idempotent status codes.</td></tr>
+    <tr><td>T-06</td><td>Check-in validation errors: before habit start, future diary day, measurable done without/zero amount, measurable skipped with amount, yes/no with amount, negative amount.</td><td>422 with distinct stable codes; DB state unchanged.</td></tr>
+    <tr><td>T-07</td><td>Skip budget: third skip in same month rejected; skip turned into done frees budget; next month resets; yes/no habit budget; update done→skipped with amount cleared.</td><td>Behaviour exactly as documented; 409/422 <span class="mono">skip_budget_exhausted</span> includes remaining count.</td></tr>
+    <tr><td>T-08</td><td>Concurrent skip requests (five parallel requests for two remaining skips on different days).</td><td>At most two succeed, final count ≤ budget, others rejected; no deadlocks/timeouts.</td></tr>
+    <tr><td>T-09</td><td>Archived habit/goal: new check-in rejected; existing check-in edit still allowed; archived hidden from Today.</td><td>409 <span class="mono">habit_archived</span>/<span class="mono">goal_archived</span>; edit 200; Today excludes.</td></tr>
+    <tr><td>T-10</td><td>Paused schedule effective today: habit absent from expected list; optional check-in still accepted; no “missed” marking.</td><td>Today and calendar reflect pause; check-in 200.</td></tr>
+    <tr><td>T-11</td><td>Milestone delete with attached habit and task.</td><td>200; children remain with <span class="mono">milestoneId = null</span>; goal detail still lists them.</td></tr>
+    <tr><td>T-12</td><td>Goal delete cascade and account delete cascade (counts before/after, sessions revoked).</td><td>All dependent rows removed; subsequent requests 401/404.</td></tr>
+    <tr><td>T-13</td><td>Diary-day boundary: simulate 02:59 and 03:00 in <span class="mono">Africa/Douala</span> and <span class="mono">Europe/Paris</span> (clock injection or SQL-level time override) for check-in and journal writes.</td><td>Write at 02:59 lands on previous diary day; 03:00 on new day; future day rejected.</td></tr>
+    <tr><td>T-14</td><td>Timezone change: profile update to valid/invalid IANA zone; subsequent Today uses new diary day; stored dates unchanged.</td><td>Valid 200; invalid 422; diary day recomputed; old data intact.</td></tr>
+    <tr><td>T-15</td><td>Journal: save, edit, clear/blank (delete), future day rejected, one row per user/day, month browse markers.</td><td>As FR-JRN; DB CHECK/trigger failures translated to 422.</td></tr>
+    <tr><td>T-16</td><td>Authentication: missing/expired/tampered cookie → 401; sign out invalidates current session only; expired sessions purged by job; invalid Google token rejected; foreign resource ids → 404 across every resource type.</td><td>All as specified; no data leakage in errors.</td></tr>
+    <tr><td>T-17</td><td>AI: successful suggestion (logged with tokens/cost, nothing persisted); per-minute and daily limits → 429; journal content absent from request unless opt-in; provider timeout → graceful error and logged row with null usage; kill-switch → 503.</td><td>Matches FR-AI and NFR-PRV-06.</td></tr>
+    <tr><td>T-18</td><td>Progress/streak calculations for daily and N<sub>d</sub>/week habits across schedule changes, pauses, skips and archive boundaries.</td><td>Matches the rules in Section 4.6 on a fixture set of days.</td></tr>
+    <tr><td>T-19</td><td>i18n: every route/message available in en and fr; date formatting in en/fr around midnight/DST does not shift diary dates.</td><td>No missing keys; dates correct.</td></tr>
+    <tr><td>T-20</td><td>Accessibility/UX: keyboard-only critical journey, axe scan, 320 px layout, error announcements.</td><td>No critical axe violations; journey completable.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s9-4">9.4 Release acceptance gate (definition of done for 1.0)</h2>
+<ul>
+  <li>All <span class="badge must">Must</span> functional and non-functional requirements implemented and verified by automated tests or documented manual evidence; any unmet <span class="badge should">Should</span> item explicitly deferred by the product owner with an IMP reference.</li>
+  <li>CI green: schema validation, drift check, 73-check invariant suite, unit, API integration, E2E critical path, lint/typecheck, accessibility scan, dependency scan.</li>
+  <li>Staging deployment passes a scripted smoke run (sign-in, Today, habit+schedule create, check-in done/skip, journal save, goal/account delete) and a backup restore drill has succeeded.</li>
+  <li>Security review complete with no open high/critical findings; privacy notice published in en/fr; AI kill-switch and budget alerts tested.</li>
+  <li>Operations runbooks, dashboards and alerts live; on-call/contact channel defined.</li>
+</ul>
+<!-- ============================== 10. IMPROVEMENTS ============================== -->
+<h1 id="s10">10. Areas for later improvement</h1>
+<p>These items are deliberately outside release 1.0 (Section 2.2). Each has an identifier so the backlog can reference it. “Trigger” indicates the signal that should promote the item into planning; “Why” explains the value or risk addressed.</p>
+
+<h2 id="s10-1">10.1 Product and user experience</h2>
+<table class="small-table">
+  <thead><tr><th style="width:13mm">ID</th><th style="width:46mm">Improvement</th><th>Why / value</th><th style="width:34mm">Trigger / notes</th></tr></thead>
+  <tbody>
+    <tr><td>IMP-01</td><td><b>Offline-first PWA &amp; sync</b></td><td>Users in low-connectivity areas can check in and journal offline; sync on reconnect with idempotent upserts and conflict resolution (last-write-wins works because of natural keys; journal merges need care).</td><td>When mobile usage share and connectivity complaints justify the complexity; requires client-side local store and stable sync protocol.</td></tr>
+    <tr><td>IMP-02</td><td><b>Reminders &amp; notifications</b></td><td>Web push / email (and optionally WhatsApp/SMS) reminders at user-chosen local times, weekly review nudge, “streak at risk” (opt-in, non-shaming). Severe timezone/cutoff care needed.</td><td>Post-1.0 growth feature; needs notification preferences table and job runner.</td></tr>
+    <tr><td>IMP-03</td><td><b>Calendar integration</b></td><td>Mirror task/milestone due dates and habit schedules into Google/Outlook calendar via ICS feed or API; read-only export first.</td><td>When users ask for planning integration.</td></tr>
+    <tr><td>IMP-04</td><td><b>Habit templates &amp; starter library</b></td><td>Curated en/fr templates (reading, exercise, study, prayer, savings) to shorten first-run time; clones into user's own goal/habit rows.</td><td>After MVP onboarding data shows drop-off at habit creation.</td></tr>
+    <tr><td>IMP-05</td><td><b>Richer analytics &amp; insights</b></td><td>Monthly/quarterly trends, completion heatmaps, per-goal progress, comparison of planned vs actual, weekly review prompts; exported charts.</td><td>Requires derived reporting queries/materialised views only when data volume makes live queries slow.</td></tr>
+    <tr><td>IMP-06</td><td><b>Richer journal</b></td><td>Mood/tags, multiple entries per day (schema PK change), images/attachments (object storage), full-text search via tsvector, “On this day” memories.</td><td>Journal engagement metrics; attachments need storage and privacy review.</td></tr>
+    <tr><td>IMP-07</td><td><b>Data export / import</b></td><td>Self-service JSON/CSV export of all user content (FE gap); import for migration from other trackers; supports portability rights (NFR-PRV-03).</td><td>Should be prioritised before public launch if feasible; data model already dates/IDs cleanly.</td></tr>
+    <tr><td>IMP-08</td><td><b>Sharing, accountability &amp; coaching</b></td><td>Share a goal read-only, invite an accountability partner, coach/mentor view with consent; comments/cheers. Requires access-control model (roles/grants) and privacy controls.</td><td>Only after single-user experience is solid; data model change is significant (grants table, visibility enums).</td></tr>
+    <tr><td>IMP-09</td><td><b>Goal semantics extensions</b></td><td>Custom goal periods (quarter/half-year), goal completion state, carry-over of unfinished habits into a new year, per-goal sort order, tags/categories, archived-with-reason.</td><td>When users track beyond calendar-year goals; schema migration is additive.</td></tr>
+    <tr><td>IMP-10</td><td><b>Per-user day cutoff &amp; week start</b></td><td>Make the 3 a.m. cutoff and Monday week start user preferences (e.g. shift workers, different cultures). Requires moving <span class="mono">app_day</span> cutoff to a users column and updating triggers/statistics.</td><td>Requested by users whose active day differs; moderate migration.</td></tr>
+    <tr><td>IMP-11</td><td><b>Native mobile apps / wrappers</b></td><td>Store apps or Trusted Web Activity wrappers with push notifications and home-screen widgets for one-tap check-in.</td><td>After PWA and notification foundations.</td></tr>
+    <tr><td>IMP-12</td><td><b>Delight &amp; gamification</b></td><td>Gentle milestones, badges, weekly summaries, celebratory micro-interactions; strictly opt-in, non-competitive by default.</td><td>Retention experiments after launch; avoid shame mechanics.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s10-2">10.2 AI evolution</h2>
+<table class="small-table">
+  <thead><tr><th style="width:13mm">ID</th><th style="width:46mm">Improvement</th><th>Why / value</th><th style="width:34mm">Trigger / notes</th></tr></thead>
+  <tbody>
+    <tr><td>IMP-13</td><td><b>Approval workflow for generated plans</b></td><td>One-click “accept all / select items” UX writing suggestions through validated endpoints atomically; diff preview before writing.</td><td>Directly extends FR-AI-01; no schema change beyond audit columns if desired.</td></tr>
+    <tr><td>IMP-14</td><td><b>Journal reflection &amp; weekly review (opt-in)</b></td><td>AI-generated reflection prompts or summaries from journal/goal history with explicit per-request consent, redaction of names, and clear data-flow disclosure.</td><td>Only after privacy review and provider guarantees; consider on-device or zero-retention inference.</td></tr>
+    <tr><td>IMP-15</td><td><b>Personalisation &amp; multi-model routing</b></td><td>Cheaper models for simple tasks, stronger models for planning; per-kind model configuration; prompt evaluation harness with golden cases in en/fr; safety and regression tests for prompt changes.</td><td>When AI usage/cost grows; requires eval dataset and cost dashboards.</td></tr>
+    <tr><td>IMP-16</td><td><b>Configurable streak/progress definitions</b></td><td>Let users choose “skip preserves streak” nuances, week start, and whether weekly targets roll over; fix weekly-target semantics with user research.</td><td>After MVP analytics feedback; affects derived calculations only.</td></tr>
+    <tr><td>IMP-17</td><td><b>Abuse &amp; quota sophistication</b></td><td>Per-plan quotas if monetised; anomaly detection for scripted abuse; global queue for provider calls; idempotency keys for AI requests; separate <span class="mono">ai_request_events</span> for errors/retries if richer accounting is needed.</td><td>When abuse, monetisation or provider rate limits appear.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s10-3">10.3 Data and platform engineering</h2>
+<table class="small-table">
+  <thead><tr><th style="width:13mm">ID</th><th style="width:46mm">Improvement</th><th>Why / value</th><th style="width:34mm">Trigger / notes</th></tr></thead>
+  <tbody>
+    <tr><td>IMP-18</td><td><b>Check-in history event log / undo</b></td><td>Append-only audit of status/amount changes (who/when/old/new) to allow history view and undo; complements <span class="mono">updated_at</span>. Could be a trigger-written table or application-level event table.</td><td>When users ask “what did I change?” or support needs undo; watch privacy/retention and PII content.</td></tr>
+    <tr><td>IMP-19</td><td><b>Table partitioning &amp; archival</b></td><td>Partition <span class="mono">check_ins</span> by day range and <span class="mono">ai_requests</span> by month when row counts exceed single-table comfort; archive old AI logs to cold storage; retention policy per tier.</td><td>When <span class="mono">ai_requests</span> or <span class="mono">check_ins</span> exceeds ~10–50 million rows or vacuum/bloat becomes visible. Triggers/PK adjustment needed for partitioned PK (include partition key).</td></tr>
+    <tr><td>IMP-20</td><td><b>Soft delete, trash and restore</b></td><td>Grace period for accidental goal/habit/journal deletion (deleted_at columns or trash table + purge job). Requires revisiting unique constraints and trigger queries to ignore deleted rows.</td><td>When deletion complaints or data-loss incidents occur; keep account deletion immediate.</td></tr>
+    <tr><td>IMP-21</td><td><b>Row-level security (RLS) / direct client access</b></td><td>If a future client talks to PostgREST/Supabase-style endpoints, RLS policies mirroring the ownership chain provide defence in depth. Not needed while the API is the only DB client.</td><td>Architecture change trigger; requires <span class="mono">user_id</span> denormalisation on child tables or security-definer helpers.</td></tr>
+    <tr><td>IMP-22</td><td><b>Session enhancements</b></td><td>Rolling/sliding expiry, <span class="mono">last_used_at</span>, device list and per-session revoke UI, trusted-device management, refresh rotation.</td><td>When multi-device usage grows or security review requests it.</td></tr>
+    <tr><td>IMP-23</td><td><b>Outbox, queue and asynchronous jobs</b></td><td>For notifications, exports, AI batching and retries: transactional outbox table + worker queue instead of ad-hoc cron; idempotent consumers.</td><td>With IMP-02 or any long-running task; adds operational component.</td></tr>
+    <tr><td>IMP-24</td><td><b>Full-text search</b></td><td>PostgreSQL tsvector column + GIN index for journal and goal/habit titles, with language configuration <span class="mono">fr</span>/<span class="mono">en</span>; user-scoped search endpoint.</td><td>After journal volume grows; privacy: results only for owner.</td></tr>
+    <tr><td>IMP-25</td><td><b>Read scaling &amp; caching</b></td><td>Read replica, HTTP caching for static assets, in-process cache for <span class="mono">pg_timezone_names</span> validation list, materialised weekly rollups for statistics.</td><td>When p95 targets drift under load; measure first.</td></tr>
+    <tr><td>IMP-26</td><td><b>Database observability &amp; guardrails</b></td><td>pg_stat_statements review, slow-query alerts, index-bloat monitoring, parameterised slow-query budgets in CI, automated migration drift detection scheduled in production.</td><td>Ongoing; add as soon as production traffic exists.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s10-4">10.4 Quality, process and operations</h2>
+<table class="small-table">
+  <thead><tr><th style="width:13mm">ID</th><th style="width:46mm">Improvement</th><th>Why / value</th><th style="width:34mm">Trigger / notes</th></tr></thead>
+  <tbody>
+    <tr><td>IMP-27</td><td><b>Seed script &amp; demo data</b></td><td>A <span class="mono">prisma/seed.ts</span> creating a realistic user with goals, milestones, habit schedule history, check-ins over months, skips and journal entries for local development, screenshots and tests (respecting the deferred habit+schedule rule).</td><td>Do at start of Phase 1; supports development speed. Not production.</td></tr>
+    <tr><td>IMP-28</td><td><b>Contract-first OpenAPI &amp; generated clients</b></td><td>Write/maintain OpenAPI 3.1, generate typed client/server helpers, run contract tests and breaking-change checks in CI.</td><td>Once API routes stabilise in Phase 1.</td></tr>
+    <tr><td>IMP-29</td><td><b>Expanded automated test pyramid</b></td><td>Full unit/API/E2E coverage per Section 9; mutation testing on critical validation; deterministic clock abstraction for diary-day boundary tests; nightly load tests.</td><td>Continuous; baseline targets in NFR-MNT-03.</td></tr>
+    <tr><td>IMP-30</td><td><b>Feature flags &amp; staged rollout</b></td><td>Per-feature flags (AI, reminders) and kill switches independent of deploys; gradual rollout percentages and A/B experiments for growth features.</td><td>When user base > few hundred or AI features expand.</td></tr>
+    <tr><td>IMP-31</td><td><b>CI/CD and supply-chain hardening</b></td><td>Scheduled dependency/container scanning, SBOM generation, signed builds, secret scanning alerts, branch protection with required checks; staging smoke test automatically after deploy.</td><td>Before public launch; mature continuously.</td></tr>
+    <tr><td>IMP-32</td><td><b>Formal compliance &amp; pen-test programme</b></td><td>Annual penetration test, DPIA for AI features, data processing agreements with Google/AI/hosting, documented retention and deletion evidence, accessibility audit (WCAG 2.1 AA) by third party.</td><td>Before scaling beyond initial audience or entering EU market.</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================== 11. RISKS ============================== -->
+<h1 id="s11">11. Risks and mitigations</h1>
+<table class="small-table">
+  <thead><tr><th style="width:11mm">ID</th><th style="width:42mm">Risk</th><th style="width:22mm">Impact / likelihood</th><th>Mitigation</th></tr></thead>
+  <tbody>
+    <tr><td>R-01</td><td>Hand-written SQL rules (triggers/constraints) are bypassed or drift from Prisma schema</td><td>High / Medium</td><td>Single migration source; CI drift check; ban <span class="mono">db push</span>; 73-check invariant suite expanded with each new rule; schema comments document non-obvious SQL.</td></tr>
+    <tr><td>R-02</td><td>Timezone / 3 a.m. boundary bugs (wrong day recorded, future rejected, streaks off)</td><td>Medium / Medium</td><td>Single SQL function <span class="mono">app_day()</span>, shared application helper, invalid timezones rejected at write, boundary tests in three timezones, never use server UTC date.</td></tr>
+    <tr><td>R-03</td><td>Skip-budget or check-in race conditions under concurrent writes</td><td>Medium / Low</td><td>Per-habit row lock + deferred commit-time check; concurrency test T-08; idempotent upserts by natural PK.</td></tr>
+    <tr><td>R-04</td><td>Trigger complexity slows writes or confuses contributors / migrations</td><td>Medium / Medium</td><td>Keep triggers small and documented; functions/trigger matrix in Appendix A; test suite covers trigger paths; performance review of validation queries (all key lookups indexed).</td></tr>
+    <tr><td>R-05</td><td>AI cost abuse or runaway spend</td><td>Medium / Medium</td><td>Per-user rolling/minute limits, global budgets with alerts and hard kill-switch, usage logging per call, prompt size caps, low-cost default model, monitoring dashboard.</td></tr>
+    <tr><td>R-06</td><td>Private journal content leaks via AI request, logs or breach</td><td>High / Low–Medium</td><td>Opt-in consent per request, no identifiers sent, no content in logs, provider zero-retention terms, TLS/encryption, least privilege, incident response plan, account deletion.</td></tr>
+    <tr><td>R-07</td><td>Dependency on Google sign-in or AI provider availability changes</td><td>Medium / Low</td><td>Adapters/seams; graceful degradation; non-AI features independent; provider abstraction allows switching; monitor error rates; clear user messages.</td></tr>
+    <tr><td>R-08</td><td>Data loss (accidental delete, bad migration, outage)</td><td>High / Low</td><td>Snapshot before migrations, expand/contract migrations, daily backups + WAL, quarterly restore drills, confirmations for destructive UI actions, audit logs for deletions.</td></tr>
+    <tr><td>R-09</td><td>Low adoption or habit drop-off after first week</td><td>Medium / Medium</td><td>Low-friction Today view, non-judgmental tone, templates (IMP-04), optional reminders (IMP-02), insights (IMP-05); measure activation/retention without tracking private content.</td></tr>
+    <tr><td>R-10</td><td>Scope creep delays launch (AI, offline, social all attractive)</td><td>Medium / High</td><td>This scope baseline with MoSCoW priorities and explicit out-of-scope; change control; phased delivery; backlog IDs for deferred ideas.</td></tr>
+    <tr><td>R-11</td><td>Prisma 7 tooling or upgrade breaking changes</td><td>Medium / Low</td><td>Versions pinned and lockfile committed; schema/drift tests in CI; migration SQL decoupled from generator upgrades; plan upgrade testing in staging.</td></tr>
+    <tr><td>R-12</td><td>Regulatory / contractual non-compliance (privacy, AI processing)</td><td>High / Low–Medium</td><td>Lawful basis, notices en/fr, DPAs, DPIA for AI, data minimisation, documented retention, rights handling, legal review before expansion.</td></tr>
+  </tbody>
+</table>
+<!-- ============================== APPENDIX A ============================== -->
+<h1 id="appA">Appendix A. Database schema reference</h1>
+<p>Reference for the as-built schema in <span class="mono">prisma/migrations/0_init/migration.sql</span> and <span class="mono">prisma/schema.prisma</span>. Types are PostgreSQL; “NN” = NOT NULL, “?” = nullable. Defaults are listed in notes. All timestamp columns are <span class="mono">timestamptz(6)</span>; all day/date columns are <span class="mono">date</span>.</p>
+
+<h2>A.1 Enumerated types</h2>
+<table class="small-table">
+  <thead><tr><th style="width:38mm">Type</th><th>Values</th><th style="width:48mm">Used by</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">locale</span></td><td><span class="mono">'en'</span>, <span class="mono">'fr'</span></td><td><span class="mono">users.locale</span> (default <span class="mono">'en'</span>)</td></tr>
+    <tr><td><span class="mono">check_in_status</span></td><td><span class="mono">'done'</span>, <span class="mono">'skipped'</span></td><td><span class="mono">check_ins.status</span></td></tr>
+  </tbody>
+</table>
+
+<h2>A.2 Tables</h2>
+
+<h3>users</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">id</span></td><td>uuid</td><td>PK, default <span class="mono">gen_random_uuid()</span></td></tr>
+    <tr><td><span class="mono">google_sub</span></td><td>text</td><td>NN, UNIQUE (<span class="mono">users_google_sub_key</span>); stable Google subject</td></tr>
+    <tr><td><span class="mono">email</span></td><td>text</td><td>NN, CHECK not blank; mutable, never identity</td></tr>
+    <tr><td><span class="mono">name</span></td><td>text</td><td>?</td></tr>
+    <tr><td><span class="mono">timezone</span></td><td>text</td><td>NN, default <span class="mono">'Africa/Douala'</span>; trigger validates against <span class="mono">pg_timezone_names</span></td></tr>
+    <tr><td><span class="mono">locale</span></td><td>locale</td><td>NN, default <span class="mono">'en'</span></td></tr>
+    <tr><td><span class="mono">created_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span></td></tr>
+    <tr><td><span class="mono">updated_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span>; maintained by trigger</td></tr>
+  </tbody>
+</table>
+
+<h3>sessions</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">token_hash</span></td><td>text</td><td>PK; CHECK 64 lowercase hex chars (SHA-256 of cookie token)</td></tr>
+    <tr><td><span class="mono">user_id</span></td><td>uuid</td><td>NN, FK → users ON DELETE CASCADE</td></tr>
+    <tr><td><span class="mono">created_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span></td></tr>
+    <tr><td><span class="mono">expires_at</span></td><td>timestamptz</td><td>NN, CHECK <span class="mono">expires_at &gt; created_at</span></td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Indexes: <span class="mono">sessions_user_id_idx</span>, <span class="mono">sessions_expires_at_idx</span>.</small></p>
+
+<h3>goals</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">id</span></td><td>serial</td><td>PK</td></tr>
+    <tr><td><span class="mono">user_id</span></td><td>uuid</td><td>NN, FK → users ON DELETE CASCADE</td></tr>
+    <tr><td><span class="mono">year</span></td><td>int</td><td>NN, CHECK 2026..2100</td></tr>
+    <tr><td><span class="mono">title</span></td><td>text</td><td>NN, CHECK not blank</td></tr>
+    <tr><td><span class="mono">description</span></td><td>text</td><td>?</td></tr>
+    <tr><td><span class="mono">archived_at</span></td><td>timestamptz</td><td>?</td></tr>
+    <tr><td><span class="mono">created_at</span>, <span class="mono">updated_at</span></td><td>timestamptz</td><td>NN, defaults <span class="mono">now()</span>; <span class="mono">updated_at</span> trigger-maintained</td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Index: <span class="mono">goals_user_id_year_idx (user_id, year)</span>.</small></p>
+
+<h3>milestones</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">id</span></td><td>serial</td><td>PK</td></tr>
+    <tr><td><span class="mono">goal_id</span></td><td>int</td><td>NN, FK → goals ON DELETE CASCADE</td></tr>
+    <tr><td><span class="mono">title</span></td><td>text</td><td>NN, CHECK not blank</td></tr>
+    <tr><td><span class="mono">due_date</span></td><td>date</td><td>?</td></tr>
+    <tr><td><span class="mono">position</span></td><td>int</td><td>NN, default 0</td></tr>
+    <tr><td><span class="mono">completed_at</span></td><td>timestamptz</td><td>?</td></tr>
+    <tr><td><span class="mono">created_at</span>, <span class="mono">updated_at</span></td><td>timestamptz</td><td>NN, defaults <span class="mono">now()</span>; touch trigger</td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Unique: <span class="mono">milestones_id_goal_id_key (id, goal_id)</span>; index <span class="mono">milestones_goal_id_idx</span>; BEFORE DELETE trigger unlinks children.</small></p>
+
+<h3>habits</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">id</span></td><td>serial</td><td>PK</td></tr>
+    <tr><td><span class="mono">goal_id</span></td><td>int</td><td>NN, FK → goals ON DELETE CASCADE</td></tr>
+    <tr><td><span class="mono">milestone_id</span></td><td>int</td><td>?, composite FK <span class="mono">(milestone_id, goal_id) → milestones(id, goal_id)</span> ON DELETE NO ACTION (unlinked by trigger)</td></tr>
+    <tr><td><span class="mono">title</span></td><td>text</td><td>NN, CHECK not blank</td></tr>
+    <tr><td><span class="mono">archived_at</span></td><td>timestamptz</td><td>?</td></tr>
+    <tr><td><span class="mono">created_at</span>, <span class="mono">updated_at</span></td><td>timestamptz</td><td>NN, defaults <span class="mono">now()</span>; touch trigger</td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Indexes: <span class="mono">habits_goal_id_idx</span>, <span class="mono">habits_milestone_id_goal_id_idx (milestone_id, goal_id)</span>. Deferred AFTER INSERT trigger requires a schedule by commit. No <span class="mono">start_date</span> or <span class="mono">unit</span> column: start = <span class="mono">MIN(effective_from)</span>; unit lives on the schedule.</small></p>
+
+<h3>habit_schedules</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">habit_id</span></td><td>int</td><td>NN, FK → habits ON DELETE CASCADE</td></tr>
+    <tr><td><span class="mono">effective_from</span></td><td>date</td><td>NN; PK is <span class="mono">(habit_id, effective_from)</span></td></tr>
+    <tr><td><span class="mono">times_per_week</span></td><td>int</td><td>NN, default 7, CHECK 1..7</td></tr>
+    <tr><td><span class="mono">unit</span></td><td>text</td><td>?; non-blank if present; paired with target_amount; immutable across versions</td></tr>
+    <tr><td><span class="mono">target_amount</span></td><td>numeric(12,2)</td><td>?; CHECK &gt; 0 if present; paired with unit</td></tr>
+    <tr><td><span class="mono">skips_per_month</span></td><td>int</td><td>NN, default 2, CHECK 0..31</td></tr>
+    <tr><td><span class="mono">paused</span></td><td>boolean</td><td>NN, default false</td></tr>
+    <tr><td><span class="mono">created_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span></td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Check constraints <span class="mono">habit_schedules_target_requires_unit</span>, <span class="mono">_unit_not_blank</span>, <span class="mono">_target_positive</span>, <span class="mono">_times_per_week_range</span>, <span class="mono">_skips_per_month_range</span>; BEFORE INSERT/UPDATE <span class="mono">habit_schedules_validate</span>; deferred AFTER DELETE <span class="mono">habit_schedules_keep_one</span>.</small></p>
+
+<h3>check_ins</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">habit_id</span></td><td>int</td><td>NN, FK → habits ON DELETE CASCADE</td></tr>
+    <tr><td><span class="mono">day</span></td><td>date</td><td>NN; PK is <span class="mono">(habit_id, day)</span></td></tr>
+    <tr><td><span class="mono">status</span></td><td>check_in_status</td><td>NN</td></tr>
+    <tr><td><span class="mono">amount</span></td><td>numeric(12,2)</td><td>?; CHECK <span class="mono">amount IS NULL OR amount &gt;= 0</span>; validation trigger enforces &gt; 0 for done measurable and NULL otherwise</td></tr>
+    <tr><td><span class="mono">created_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span>; preserved by upserts</td></tr>
+    <tr><td><span class="mono">updated_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span>; touch trigger</td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>BEFORE INSERT/UPDATE <span class="mono">check_ins_validate</span> (locks habit row, validates day bounds and amount rules); deferred AFTER INSERT/UPDATE constraint trigger <span class="mono">check_ins_enforce_skip_budget</span>.</small></p>
+
+<h3>tasks</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">id</span></td><td>serial</td><td>PK</td></tr>
+    <tr><td><span class="mono">goal_id</span></td><td>int</td><td>NN, FK → goals ON DELETE CASCADE</td></tr>
+    <tr><td><span class="mono">milestone_id</span></td><td>int</td><td>?, composite FK <span class="mono">(milestone_id, goal_id) → milestones(id, goal_id)</span> NO ACTION (unlinked by trigger)</td></tr>
+    <tr><td><span class="mono">title</span></td><td>text</td><td>NN, CHECK not blank</td></tr>
+    <tr><td><span class="mono">due_date</span></td><td>date</td><td>?</td></tr>
+    <tr><td><span class="mono">completed_at</span></td><td>timestamptz</td><td>?</td></tr>
+    <tr><td><span class="mono">created_at</span>, <span class="mono">updated_at</span></td><td>timestamptz</td><td>NN, defaults <span class="mono">now()</span>; touch trigger</td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Indexes: <span class="mono">tasks_goal_id_idx</span>, <span class="mono">tasks_milestone_id_goal_id_idx</span>.</small></p>
+
+<h3>journal_entries</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">user_id</span></td><td>uuid</td><td>NN, FK → users ON DELETE CASCADE; PK <span class="mono">(user_id, day)</span></td></tr>
+    <tr><td><span class="mono">day</span></td><td>date</td><td>NN</td></tr>
+    <tr><td><span class="mono">body</span></td><td>text</td><td>NN, CHECK not blank</td></tr>
+    <tr><td><span class="mono">created_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span></td></tr>
+    <tr><td><span class="mono">updated_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span>; touch trigger</td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Triggers: <span class="mono">journal_entries_validate_day</span> (no future diary day), <span class="mono">journal_entries_touch_updated_at</span>.</small></p>
+
+<h3>ai_requests</h3>
+<table class="small-table">
+  <thead><tr><th style="width:30mm">Column</th><th style="width:28mm">Type</th><th>Constraints / notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">id</span></td><td>serial</td><td>PK</td></tr>
+    <tr><td><span class="mono">user_id</span></td><td>uuid</td><td>NN, FK → users ON DELETE CASCADE</td></tr>
+    <tr><td><span class="mono">kind</span></td><td>text</td><td>NN, default <span class="mono">'suggestion'</span>, CHECK not blank</td></tr>
+    <tr><td><span class="mono">model</span></td><td>text</td><td>?</td></tr>
+    <tr><td><span class="mono">input_tokens</span>, <span class="mono">output_tokens</span></td><td>int</td><td>?, CHECK ≥ 0</td></tr>
+    <tr><td><span class="mono">cost_usd</span></td><td>numeric(12,6)</td><td>?, CHECK ≥ 0</td></tr>
+    <tr><td><span class="mono">created_at</span></td><td>timestamptz</td><td>NN, default <span class="mono">now()</span></td></tr>
+  </tbody>
+</table>
+<p class="muted"><small>Indexes: <span class="mono">ai_requests_user_id_created_at_idx (user_id, created_at)</span>, <span class="mono">ai_requests_user_id_kind_created_at_idx (user_id, kind, created_at)</span>.</small></p>
+
+<h2>A.3 Functions and triggers</h2>
+<table class="small-table">
+  <thead><tr><th style="width:46mm">Name</th><th style="width:38mm">Event / timing</th><th>Purpose</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">app_day(tz)</span></td><td>SQL function, STABLE</td><td>Diary day: local time minus 3 hours, cast to date.</td></tr>
+    <tr><td><span class="mono">touch_updated_at()</span></td><td>BEFORE UPDATE on users, goals, milestones, habits, tasks, check_ins, journal_entries</td><td>Sets <span class="mono">NEW.updated_at = now()</span>.</td></tr>
+    <tr><td><span class="mono">enforce_valid_timezone()</span></td><td>BEFORE INSERT OR UPDATE OF timezone ON users</td><td>Rejects names absent from <span class="mono">pg_timezone_names</span>.</td></tr>
+    <tr><td><span class="mono">unlink_milestone_children()</span></td><td>BEFORE DELETE ON milestones</td><td>Sets <span class="mono">milestone_id = NULL</span> on referencing habits and tasks.</td></tr>
+    <tr><td><span class="mono">enforce_habit_has_schedule()</span></td><td>AFTER INSERT ON habits, DEFERRABLE INITIALLY DEFERRED</td><td>Rejects at commit a habit with no schedule row.</td></tr>
+    <tr><td><span class="mono">validate_habit_schedule()</span></td><td>BEFORE INSERT OR UPDATE ON habit_schedules</td><td>Unit immutability across versions; no moving rows between habits.</td></tr>
+    <tr><td><span class="mono">enforce_habit_schedule_remaining()</span></td><td>AFTER DELETE ON habit_schedules, DEFERRABLE INITIALLY DEFERRED</td><td>Rejects deleting a habit's last schedule while the habit exists.</td></tr>
+    <tr><td><span class="mono">validate_check_in()</span></td><td>BEFORE INSERT OR UPDATE ON check_ins</td><td>Locks habit row; checks start/future bounds; enforces amount rules for measurable/yes-no and done/skipped.</td></tr>
+    <tr><td><span class="mono">enforce_skip_budget()</span></td><td>AFTER INSERT OR UPDATE OF status, day, habit_id ON check_ins, DEFERRABLE INITIALLY DEFERRED</td><td>Counts skipped days in the diary month against applicable schedule's <span class="mono">skips_per_month</span> at commit.</td></tr>
+    <tr><td><span class="mono">validate_journal_day()</span></td><td>BEFORE INSERT OR UPDATE OF user_id, day ON journal_entries</td><td>Rejects journal days after the user's current diary day.</td></tr>
+  </tbody>
+</table>
+
+<h2>A.4 Verification commands</h2>
+<pre># 1. Validate schema &amp; generate client (no database needed)
+npx prisma validate
+npx prisma generate
+
+# 2. Apply migrations to the configured database
+npx prisma migrate deploy
+
+# 3. Drift check: migrated database must equal prisma/schema.prisma
+npx prisma migrate diff --from-config-datasource \
+  --to-schema=prisma/schema.prisma --exit-code
+
+# 4. Full invariant suite (creates and drops a throwaway database)
+npm run test:schema        # = bash scripts/test-schema.sh</pre>
+
+<!-- ============================== APPENDIX B ============================== -->
+<h1 id="appB">Appendix B. Verification test matrix</h1>
+<p>The database baseline is verified by <span class="mono">scripts/test-schema.sh</span>, which applies <span class="mono">0_init</span> to a fresh PostgreSQL database, runs the Prisma drift check, and executes <b>73</b> accept/reject assertions. Coverage by area:</p>
+<table class="small-table">
+  <thead><tr><th style="width:46mm">Area</th><th>Representative assertions (all currently passing)</th><th style="width:16mm">Count</th></tr></thead>
+  <tbody>
+    <tr><td>Schema application &amp; drift</td><td><span class="mono">prisma migrate deploy</span> succeeds; <span class="mono">migrate diff --exit-code</span> reports no difference.</td><td class="center">2 gates</td></tr>
+    <tr><td>Users, timezone, locale, sessions</td><td>Invalid timezone insert/update rejected; blank email rejected; duplicate google_sub rejected; default timezone/locale; unsupported locale enum rejected; valid 64-hex session accepted; malformed/uppercase token rejected; expiry-before-creation rejected; all 10 indexes present.</td><td class="center">13</td></tr>
+    <tr><td>Goals, milestones</td><td>Seed OK; blank goal title rejected; year 2025 and 2101 rejected; blank milestone title rejected.</td><td class="center">4</td></tr>
+    <tr><td>Habits &amp; schedules</td><td>Atomic habit+schedule create (measurable and yes/no); habit without schedule rejected at commit; deleting only schedule rejected; cross-goal milestone FK rejected (habit and task); blank habit title rejected; new same-unit version accepted; unit change on insert/update rejected; unit/target coupling constraints both directions; non-positive target rejected; frequency and skip range checks.</td><td class="center">14</td></tr>
+    <tr><td>Check-ins</td><td>Before-start and future day rejected; measurable done without amount / zero amount rejected; measurable skipped with amount rejected; yes/no with amount rejected; valid done in Jan and Feb (schedule version boundary); yes/no done without amount; upsert single row updated; skip budget sequence (1 of 2, 2 of 2, 3rd rejected, done frees budget, budget resets next month, multi-row skip exploit rejected, done→skipped amount rule, skipped→skipped allowed).</td><td class="center">21</td></tr>
+    <tr><td>Timestamps</td><td><span class="mono">updated_at</span> trigger on goals and check_ins; <span class="mono">created_at</span> preserved on check-in update.</td><td class="center">5</td></tr>
+    <tr><td>Journal</td><td>Entry for today accepted; future rejected; blank body rejected; upsert keeps one row; different users may share a day.</td><td class="center">5</td></tr>
+    <tr><td>AI requests</td><td>Accounting row accepted; negative tokens rejected; blank kind rejected.</td><td class="center">3</td></tr>
+    <tr><td>Delete semantics</td><td>Milestone delete succeeds with children attached; children unlinked and preserved; goal delete cascades to habits/schedules/check-ins/tasks/milestones; user delete cascades to goals/milestones/journal/AI requests.</td><td class="center">6</td></tr>
+  </tbody>
+</table>
+<p>API-level tests T-01 to T-20 in Section 9.3 extend this table once the application exists. T-02, T-06, T-07 (partly), T-11 and the cascade half of T-12 are already proven at the database level by the checks above.</p>
+
+<!-- ============================== APPENDIX C ============================== -->
+<h1 id="appC">Appendix C. Open decisions</h1>
+<p>These points are deliberately specified as working assumptions for release 1.0 and should be confirmed during Phase 1; changing any of them may require a migration and updated requirements.</p>
+<table class="small-table">
+  <thead><tr><th style="width:12mm">ID</th><th>Decision to confirm</th><th style="width:58mm">Current baseline in this document</th></tr></thead>
+  <tbody>
+    <tr><td>OD-01</td><td>Should journal allow multiple entries per day, or keep exactly one body per diary day?</td><td>Exactly one (PK user+day); multiple entries are IMP-06.</td></tr>
+    <tr><td>OD-02</td><td>Do unused skips carry over to the next month?</td><td>No carry-over; budget resets per calendar month of the diary day (BR-13).</td></tr>
+    <tr><td>OD-03</td><td>Exact weekly-target and skip interaction in streak statistics.</td><td>Section 4.6 rules (daily vs N-per-week; skipped days do not count toward N; fewer than N available days → complete all available); confirm with user research.</td></tr>
+    <tr><td>OD-04</td><td>AI provider, model, retention terms and budget thresholds.</td><td>Adapter interface, zero-retention preference, default limits 20/rolling 24 h and 5/min per user; decide before Phase 2.</td></tr>
+    <tr><td>OD-05</td><td>Should sessions refresh on activity (sliding) or stay fixed 30 days?</td><td>Fixed lifetime configured server-side; renewal by re-authentication; sliding expiry is IMP-22.</td></tr>
+    <tr><td>OD-06</td><td>May users edit existing check-ins of archived habits or archived goals?</td><td>Yes — existing rows stay correctable; only new check-ins are blocked (BR-A2).</td></tr>
+    <tr><td>OD-07</td><td>Should “accept all” AI suggestions be atomic and undoable?</td><td>Suggestions are proposals only; acceptance creates items via normal endpoints; bulk atomic accept with undo is IMP-13.</td></tr>
+    <tr><td>OD-08</td><td>Is self-service data export required before public launch?</td><td>Deferred as “Could / IMP-07”; account deletion (in scope) satisfies the core erasure need.</td></tr>
+    <tr><td>OD-09</td><td>Hosting provider (managed PostgreSQL + stateless app) and backup tooling.</td><td>Provider-neutral specification; managed PostgreSQL with PITR strongly preferred; choose before Phase 1 deployment.</td></tr>
+    <tr><td>OD-10</td><td>Frontend framework and rendering strategy.</td><td>Free choice; TypeScript + generated Prisma client assumed; SSR or SPA both acceptable if NFR targets and a11y are met.</td></tr>
+  </tbody>
+</table>
+
+<p class="muted" style="margin-top:8mm;font-size:8pt;border-top:0.6pt solid #d5dce5;padding-top:2.5mm">End of document — Habit Diary Software Requirements Specification v1.0, 16 December 2026. Generated from the repository baseline; the migration <span class="mono">prisma/migrations/0_init/migration.sql</span> and <span class="mono">prisma/schema.prisma</span> remain the authoritative technical artifacts.</p>
+
+</body>
+</html>

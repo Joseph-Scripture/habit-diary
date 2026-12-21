@@ -1,0 +1,332 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import bcrypt from "bcryptjs";
+import { createApp } from "../src/app.js";
+import { FakeAuthRepo, createFakeMailer, testEnv, stubDb } from "./helpers/fake-auth-repo.js";
+
+async function start(overrides = {}) {
+  const repo = overrides.repo || new FakeAuthRepo();
+  const mailer = overrides.mailer || createFakeMailer();
+  const env = { ...testEnv, ...(overrides.env || {}) };
+  const app = createApp({
+    db: stubDb,
+    env,
+    corsOrigins: env.CORS_ORIGINS,
+    mailer,
+    authRepository: repo,
+  });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return {
+    base,
+    repo,
+    mailer,
+    env,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+async function request(base, path, { method = "POST", body, headers = {}, cookie } = {}) {
+  const finalHeaders = { ...headers };
+  if (body !== undefined) finalHeaders["content-type"] ??= "application/json";
+  if (cookie) finalHeaders.cookie = cookie;
+  const res = await fetch(base + path, {
+    method,
+    headers: finalHeaders,
+    body: body === undefined ? undefined : (typeof body === "string" ? body : JSON.stringify(body)),
+  });
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = text; }
+  return { res, data };
+}
+
+const ORIGIN = "http://localhost:5173";
+
+test("health, 404, security headers and request id", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const health = await request(app.base, "/healthz", { method: "GET", headers: { "x-request-id": "req-123" } });
+  assert.equal(health.res.status, 200);
+  assert.deepEqual(health.data, { status: "ok", database: "up" });
+  assert.equal(health.res.headers.get("x-request-id"), "req-123");
+  assert.equal(health.res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(health.res.headers.get("x-frame-options"), "DENY");
+  assert.equal(health.res.headers.get("cache-control"), "no-store");
+  assert.equal(health.res.headers.get("x-powered-by"), null);
+  // HSTS is only sent in production.
+  assert.equal(health.res.headers.get("strict-transport-security"), null);
+
+  const missing = await request(app.base, "/nope", { method: "GET" });
+  assert.equal(missing.res.status, 404);
+  assert.equal(missing.data.error.code, "not_found");
+});
+
+test("body parsing errors map to 400/413/415 instead of 500", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const malformed = await request(app.base, "/v1/auth/login", { body: "{not json" });
+  assert.equal(malformed.res.status, 400);
+  assert.equal(malformed.data.error.code, "invalid_json");
+
+  const wrongType = await request(app.base, "/v1/auth/login", {
+    body: JSON.stringify({ email: "a@example.com", password: "x" }),
+    headers: { "content-type": "text/plain" },
+  });
+  assert.equal(wrongType.res.status, 415);
+  assert.equal(wrongType.data.error.code, "unsupported_media_type");
+
+  const tooLarge = await request(app.base, "/v1/auth/login", {
+    body: JSON.stringify({ email: "a@example.com", password: "a".repeat(1024 * 1024 + 100) }),
+  });
+  assert.equal(tooLarge.res.status, 413);
+  assert.equal(tooLarge.data.error.code, "payload_too_large");
+});
+
+test("express-validator returns 422 fieldErrors and sanitizes input", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const invalid = await request(app.base, "/v1/auth/register", {
+    body: { email: "not-an-email", password: "short", name: 5 },
+  });
+  assert.equal(invalid.res.status, 422);
+  assert.equal(invalid.data.error.code, "validation_error");
+  assert.ok(invalid.data.error.details.fieldErrors.email);
+  assert.ok(invalid.data.error.details.fieldErrors.password);
+  assert.ok(invalid.data.error.details.fieldErrors.name);
+
+  const objectEmail = await request(app.base, "/v1/auth/register", {
+    body: { email: { $ne: null }, password: "correct horse" },
+  });
+  assert.equal(objectEmail.res.status, 422);
+
+  // Email is trimmed + lowercased, name trimmed, empty name becomes optional.
+  const ok = await request(app.base, "/v1/auth/register", {
+    body: { email: "  Alice@Example.COM  ", password: "correct horse", name: "  Alice  ", role: "admin" },
+  });
+  assert.equal(ok.res.status, 201);
+  assert.deepEqual(Object.keys(ok.data), ["message"]);
+  const user = await app.repo.findUserByEmail("alice@example.com");
+  assert.ok(user);
+  assert.equal(user.name, "Alice");
+
+  const blankName = await request(app.base, "/v1/auth/register", {
+    body: { email: "bob@example.com", password: "correct horse", name: "   " },
+  });
+  assert.equal(blankName.res.status, 201);
+  assert.equal((await app.repo.findUserByEmail("bob@example.com")).name, null);
+});
+
+test("verify-email query token is validated (object token cannot crash the server)", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const missing = await request(app.base, "/v1/auth/verify-email", { method: "GET" });
+  assert.equal(missing.res.status, 422);
+  assert.ok(missing.data.error.details.fieldErrors.token);
+
+  const objectToken = await request(app.base, "/v1/auth/verify-email?token[x]=1", { method: "GET" });
+  assert.equal(objectToken.res.status, 422);
+
+  const unknown = await request(app.base, "/v1/auth/verify-email?token=deadbeef", { method: "GET" });
+  assert.equal(unknown.res.status, 400);
+  assert.equal(unknown.data.error.code, "invalid_token");
+});
+
+test("full HTTP auth flow: register, verify, login, me, account deletion", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const reg = await request(app.base, "/v1/auth/register", {
+    body: { email: "Alice@Example.com", password: "correct horse" },
+  });
+  assert.equal(reg.res.status, 201);
+
+  // Registering the same email again is indistinguishable from the outside.
+  const dup = await request(app.base, "/v1/auth/register", {
+    body: { email: "alice@example.com", password: "another horse" },
+  });
+  assert.equal(dup.res.status, 201);
+  assert.deepEqual(dup.data, reg.data);
+  assert.equal(app.repo.users.size, 1);
+  assert.equal(app.mailer.sent.filter((m) => m.type === "account_exists").length, 1);
+
+  const verification = app.mailer.sent.find((m) => m.type === "verification");
+  const verify = await request(app.base, `/v1/auth/verify-email?token=${verification.token}`, { method: "GET" });
+  assert.equal(verify.res.status, 200);
+
+  const login = await request(app.base, "/v1/auth/login", {
+    body: { email: "ALICE@EXAMPLE.COM", password: "correct horse" },
+    headers: { origin: ORIGIN },
+  });
+  assert.equal(login.res.status, 200);
+  const setCookie = login.res.headers.getSetCookie().find((c) => c.startsWith("session_token="));
+  assert.ok(setCookie);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Lax/);
+  assert.match(setCookie, /Path=\//);
+  assert.doesNotMatch(setCookie, /Secure/);
+  const cookie = setCookie.split(";")[0];
+
+  const me = await request(app.base, "/v1/auth/me", { method: "GET", cookie });
+  assert.equal(me.res.status, 200);
+  assert.equal(me.data.user.email, "alice@example.com");
+  assert.equal(me.data.user.passwordHash, undefined);
+  assert.equal(me.data.user.updatedAt, undefined);
+
+  const noAuth = await request(app.base, "/v1/auth/me", { method: "GET" });
+  assert.equal(noAuth.res.status, 401);
+
+  const wrongDelete = await request(app.base, "/v1/auth/account", {
+    method: "DELETE",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { password: "wrong password" },
+  });
+  assert.equal(wrongDelete.res.status, 401);
+  assert.ok(app.repo.users.size === 1);
+
+  const del = await request(app.base, "/v1/auth/account", {
+    method: "DELETE",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { password: "correct horse" },
+  });
+  assert.equal(del.res.status, 200);
+  assert.equal(app.repo.users.size, 0);
+
+  const afterDelete = await request(app.base, "/v1/auth/me", { method: "GET", cookie });
+  assert.equal(afterDelete.res.status, 401);
+});
+
+test("logout and logout-all revoke sessions and clear the cookie", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  await request(app.base, "/v1/auth/register", { body: { email: "alice@example.com", password: "correct horse" } });
+  const token = app.mailer.sent.find((m) => m.type === "verification").token;
+  await request(app.base, `/v1/auth/verify-email?token=${token}`, { method: "GET" });
+
+  const login = await request(app.base, "/v1/auth/login", {
+    body: { email: "alice@example.com", password: "correct horse" },
+  });
+  const rawCookie = login.res.headers.getSetCookie().find((c) => c.startsWith("session_token="));
+  const cookie = rawCookie.split(";")[0];
+  assert.equal(app.repo.sessions.size, 1);
+
+  const logout = await request(app.base, "/v1/auth/logout", { cookie });
+  assert.equal(logout.res.status, 200);
+  assert.equal(app.repo.sessions.size, 0);
+  assert.match(logout.res.headers.getSetCookie().join(";"), /session_token=/);
+
+  const loginAgain = await request(app.base, "/v1/auth/login", {
+    body: { email: "alice@example.com", password: "correct horse" },
+  });
+  const cookie2 = loginAgain.res.headers.getSetCookie().find((c) => c.startsWith("session_token=")).split(";")[0];
+  const logoutAll = await request(app.base, "/v1/auth/logout-all", { cookie: cookie2 });
+  assert.equal(logoutAll.res.status, 200);
+  assert.equal(app.repo.sessions.size, 0);
+});
+
+test("CSRF guard blocks cross-origin writes and CORS always varies on Origin", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const creds = { email: "a@example.com", password: "some password" };
+
+  const evil = await request(app.base, "/v1/auth/login", { body: creds, headers: { origin: "http://evil.example" } });
+  assert.equal(evil.res.status, 403);
+  assert.equal(evil.data.error.code, "csrf_failed");
+  assert.equal(evil.res.headers.get("access-control-allow-origin"), null);
+  assert.match(evil.res.headers.get("vary"), /Origin/);
+
+  const evilReferer = await request(app.base, "/v1/auth/login", {
+    body: creds,
+    headers: { referer: "http://evil.example/page" },
+  });
+  assert.equal(evilReferer.res.status, 403);
+
+  const crossSite = await request(app.base, "/v1/auth/login", {
+    body: creds,
+    headers: { "sec-fetch-site": "cross-site" },
+  });
+  assert.equal(crossSite.res.status, 403);
+
+  const allowed = await request(app.base, "/v1/auth/login", { body: creds, headers: { origin: ORIGIN } });
+  assert.equal(allowed.res.status, 401);
+  assert.equal(allowed.res.headers.get("access-control-allow-origin"), ORIGIN);
+  assert.equal(allowed.res.headers.get("access-control-allow-credentials"), "true");
+
+  const preflight = await request(app.base, "/v1/auth/login", {
+    method: "OPTIONS",
+    headers: {
+      origin: ORIGIN,
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type",
+    },
+  });
+  assert.equal(preflight.res.status, 204);
+  assert.equal(preflight.res.headers.get("access-control-allow-origin"), ORIGIN);
+  const vary = preflight.res.headers.get("vary");
+  assert.match(vary, /Origin/);
+  assert.match(vary, /Access-Control-Request-Headers/);
+
+  const deniedPreflight = await request(app.base, "/v1/auth/login", {
+    method: "OPTIONS",
+    headers: { origin: "http://evil.example", "access-control-request-method": "POST" },
+  });
+  assert.equal(deniedPreflight.res.status, 204);
+  assert.equal(deniedPreflight.res.headers.get("access-control-allow-origin"), null);
+  assert.match(deniedPreflight.res.headers.get("vary"), /Origin/);
+});
+
+test("production uses __Host- cookie prefix, Secure and HSTS", async (t) => {
+  const repo = new FakeAuthRepo();
+  const app = await start({ repo, env: { NODE_ENV: "production" } });
+  t.after(() => app.close());
+
+  const passwordHash = await bcrypt.hash("correct horse", 12);
+  const user = await repo.createUser({ email: "alice@example.com", name: null, passwordHash });
+  await repo.updateUser(user.id, { emailVerifiedAt: new Date() });
+
+  const health = await request(app.base, "/healthz", { method: "GET" });
+  assert.match(health.res.headers.get("strict-transport-security"), /max-age=31536000/);
+
+  const login = await request(app.base, "/v1/auth/login", {
+    body: { email: "alice@example.com", password: "correct horse" },
+    headers: { origin: ORIGIN },
+  });
+  assert.equal(login.res.status, 200);
+  const setCookie = login.res.headers.getSetCookie().find((c) => c.startsWith("__Host-session_token="));
+  assert.ok(setCookie, "expected __Host-session_token cookie");
+  assert.match(setCookie, /Secure/);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Lax/);
+  assert.doesNotMatch(setCookie, /Domain=/);
+
+  const cookie = setCookie.split(";")[0];
+  const me = await request(app.base, "/v1/auth/me", { method: "GET", cookie });
+  assert.equal(me.res.status, 200);
+  assert.equal(me.data.user.email, "alice@example.com");
+});
+
+test("failed logins are rate limited per IP + email with 429 and Retry-After", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  let last;
+  for (let i = 0; i < 11; i++) {
+    last = await request(app.base, "/v1/auth/login", {
+      body: { email: "target@example.com", password: "wrong password" },
+    });
+    if (i < 10) assert.equal(last.res.status, 401, `attempt ${i + 1} should be 401`);
+  }
+  assert.equal(last.res.status, 429);
+  assert.equal(last.data.error.code, "rate_limited");
+  assert.ok(Number(last.res.headers.get("retry-after")) >= 1);
+});

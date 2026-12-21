@@ -1,0 +1,297 @@
+# Habit Diary
+
+Habit Diary is a yearly-goal, habit and daily-journal app for a French/English
+audience (default timezone `Africa/Douala`, diary day rolls over at 03:00 local
+time).
+
+This repository contains:
+
+- the **Node.js + Express HTTP API** (plain JavaScript, ESM): routing, health
+  check, email+password authentication, request validation with
+  `express-validator`, rate limiting, security headers, CSRF protection,
+  structured logging and a central error boundary;
+- the **PostgreSQL data layer** (Prisma 7 schema and hand-written migrations,
+  including constraints and triggers that Prisma cannot express);
+- the **software specification** ([`docs/Habit_Diary_Software_Specification.pdf`](docs/Habit_Diary_Software_Specification.pdf)).
+
+Only authentication and the health check are implemented so far. The `/v1`
+route group is mounted and ready for goals, habits, check-ins, journal and AI
+routes.
+
+## Stack
+
+| Concern | Choice |
+| --- | --- |
+| Runtime | Node.js 20+ (developed on Node 24), ESM, plain JavaScript |
+| HTTP | Express 4 |
+| Validation | `express-validator` 7 (sanitizers run in place: trim, lowercase) |
+| Rate limiting | `express-rate-limit` 8 |
+| Database | PostgreSQL 16+, Prisma Client 7 (`@prisma/client`, `@prisma/adapter-pg`, `pg`) |
+| Passwords | `bcryptjs` (cost 12) |
+| Email | `nodemailer` 10 |
+| Config | `dotenv` + fail-fast validation in `src/config/env.js` |
+| Logging | Zero-dependency JSON logger with redaction in `src/config/logger.js` |
+| Tests | Node.js built-in test runner (`node --test`) against a real ephemeral HTTP server and an in-memory repository |
+
+## Setup
+
+```bash
+npm install                    # also runs `prisma generate` via postinstall
+cp .env.example .env           # fill in DATABASE_URL
+npm run db:deploy              # apply prisma/migrations to the database
+npm run dev                    # http://localhost:3000/healthz
+```
+
+`GET /healthz` checks database connectivity: it returns
+`200 {"status":"ok","database":"up"}`, or `503` with a `Retry-After` header and
+the standard error envelope if PostgreSQL is unreachable.
+
+## Scripts
+
+| Script | Description |
+| --- | --- |
+| `npm run dev` | Start the API with `node --watch` |
+| `npm start` | Start the API |
+| `npm test` | Run unit + HTTP tests (`node --test tests/*.test.js`); needs no database or SMTP |
+| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 81 invariant checks |
+| `npm run db:generate` | `prisma generate` |
+| `npm run db:migrate` | `prisma migrate dev` |
+| `npm run db:deploy` | `prisma migrate deploy` |
+| `npm run db:reset` | `prisma migrate reset` |
+| `npm run db:drift` | Verify the migrated DB matches `prisma/schema.prisma` |
+| `npm run db:cleanup` | One-off purge of expired sessions, verification tokens and password resets |
+
+## Environment variables
+
+`.env.example` documents every variable. Only `DATABASE_URL` is required in
+development; production additionally requires `CORS_ORIGINS` and `SMTP_HOST`.
+Invalid or missing configuration fails fast at startup with a readable list of
+issues (values are never printed). `.env` is git-ignored.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | — (required) | PostgreSQL connection string (`postgres://` or `postgresql://`); used by the CLI and as runtime fallback |
+| `DATABASE_URL_POOLED` | `DATABASE_URL` | Pooled runtime connection string |
+| `NODE_ENV` | `development` | `development`, `test` or `production` |
+| `HOST` | `0.0.0.0` | Bind address |
+| `PORT` | `3000` | HTTP port |
+| `TRUST_PROXY` | `0` | Number of trusted reverse-proxy hops. Leave `0` when directly exposed; a higher value lets clients spoof `X-Forwarded-For` (which rate limiting keys on) |
+| `CORS_ORIGINS` | `http://localhost:5173` (required in production) | Comma-separated browser origins allowed with credentials |
+| `APP_URL` | `http://localhost:5173` | Base URL of the **web client** used to build links in emails |
+| `SESSION_LIFETIME_SECONDS` | `2592000` (30 days) | Session lifetime, min 60 |
+| `EMAIL_VERIFY_TTL_SECONDS` | `86400` (24 hours) | Verification token lifetime, min 60 |
+| `PASSWORD_RESET_TTL_SECONDS` | `3600` (1 hour) | Reset token lifetime, min 60 |
+| `CLEANUP_INTERVAL_SECONDS` | `86400` (24 hours) | How often the server purges expired auth rows, min 60 |
+| `SMTP_HOST` | unset | SMTP server; if unset in development the app uses an Ethereal test inbox. Required in production |
+| `SMTP_PORT` | `587` | SMTP port (465 implies implicit TLS) |
+| `SMTP_USER` / `SMTP_PASS` | unset | SMTP credentials; `SMTP_PASS` is required if `SMTP_USER` is set |
+| `EMAIL_FROM` | `Habit Diary <noreply@habitdiary.app>` | Sender address |
+| `TEST_DATABASE_URL` | unset | Used by `scripts/test-schema.sh` |
+
+## Project structure
+
+```text
+src/
+├── app.js                      # createApp(): middleware, routes, composition root (no listen)
+├── server.js                   # entry point: env, DB, listen, cleanup timer, graceful shutdown
+├── config/
+│   ├── env.js                  # fail-fast environment validation
+│   └── logger.js               # structured JSON logger + redaction
+├── controllers/                # HTTP adapters: read request, call service, send reply
+│   ├── auth.controller.js
+│   └── health.controller.js
+├── db/prisma.js                # PrismaClient singleton using the pg driver adapter
+├── lib/
+│   ├── app-error.js            # typed operational errors
+│   ├── crypto.js               # random token + SHA-256 hashing
+│   ├── http-errors.js          # body-parser errors -> AppError (400/413/415)
+│   ├── mailer.js               # SMTP / Ethereal transport + email templates
+│   ├── prisma-errors.js        # Prisma / PostgreSQL errors -> AppError
+│   └── session-cookie.js       # cookie name/options helpers (__Host- in production)
+├── middlewares/
+│   ├── authenticate.js         # session cookie -> req.user
+│   ├── error-handler.js        # stable error envelope
+│   ├── rate-limit.js           # express-rate-limit instances
+│   ├── require-same-origin.js  # CSRF origin check on unsafe methods
+│   └── validate.js             # express-validator chains + 422 formatter
+├── repositories/               # all Prisma queries
+│   ├── auth.repository.js
+│   └── health.repository.js
+├── routes/
+│   ├── v1/index.js
+│   └── v1/auth.routes.js
+└── services/                   # business rules and orchestration
+    ├── auth.service.js
+    └── health.service.js
+
+scripts/
+├── cleanup-expired.js          # one-off expired auth-row purge
+└── test-schema.sh              # DB invariant suite (requires local PostgreSQL)
+
+tests/
+├── helpers/fake-auth-repo.js   # in-memory repository, fake mailer, stub DB
+├── auth.service.test.js        # service-level tests
+└── http.test.js                # HTTP behaviour over real fetch()
+```
+
+Request flow: `route -> controller -> service -> repository -> Prisma -> PostgreSQL`.
+Controllers never query Prisma; services never touch Express request/response
+objects except through plain arguments; repositories hold every Prisma query.
+
+`createApp({ db, env, corsOrigins, mailer, authRepository })` returns an Express
+app without listening. Tests inject an in-memory repository and fake mailer;
+`server.js` is the only place that calls `listen()`.
+
+## HTTP conventions
+
+- JSON request/response; UTF-8. Only `Content-Type: application/json` is
+  accepted for requests with a body (otherwise `415 unsupported_media_type`).
+  Malformed JSON → `400 invalid_json`; body over 1 MB → `413 payload_too_large`.
+- Error envelope: `{ "error": { "code", "message", "details"? } }`.
+  `422 validation_error` carries `details.fieldErrors`.
+- `x-request-id` is accepted (validated, max 128 chars) or generated, echoed on
+  the response and correlated in logs.
+- Security headers on every response: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP
+  `default-src 'none'; frame-ancestors 'none'`, `Cache-Control: no-store`, and
+  `Strict-Transport-Security` in production. `X-Powered-By` is disabled.
+- CORS: allow-listed origins get `Access-Control-Allow-Origin` (reflected),
+  `Access-Control-Allow-Credentials: true` and `x-request-id` exposed.
+  `Vary: Origin` is always sent; preflight responses also vary on
+  `Access-Control-Request-Method` and `Access-Control-Request-Headers`.
+- CSRF: state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`) are rejected with
+  `403 csrf_failed` when `Origin` (or `Referer`) is neither this server nor an
+  allowed CORS origin, or when `Sec-Fetch-Site` reports a cross-site request.
+  Requests from non-browser clients (no origin headers) pass.
+- Rate limiting (`express-rate-limit`) returns `429 rate_limited` with
+  `Retry-After`:
+
+  | Scope | Limit |
+  | --- | --- |
+  | `/v1` per IP | 300 / 15 min |
+  | `/v1/auth` per IP (aggregate) | 30 / 15 min |
+  | Login, per IP + email (failed attempts only) | 10 / 15 min |
+  | Register per IP | 10 / hour |
+  | Forgot password per IP | 5 / 15 min |
+  | Resend verification per IP | 5 / 15 min |
+  | Reset password per IP | 10 / 15 min |
+  | `/healthz` per IP | 120 / min |
+
+## Auth API (`/v1/auth`)
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| POST | `/register` | — | `email`, `password` (8–72 chars), optional `name` (≤ 100). Always returns the same `201` message. Existing emails receive an "account exists" notice instead of a verification link. |
+| GET | `/verify-email?token=…` | — | Single-use, hashed, TTL'd token. |
+| POST | `/resend-verification` | — | `email`; always a generic `200`. |
+| POST | `/login` | — | `email`, `password`; sets the session cookie. |
+| POST | `/forgot-password` | — | `email`; always a generic `200`. |
+| POST | `/reset-password` | — | `token`, `password`; consumes the token atomically, updates the password and revokes all sessions. |
+| POST | `/logout` | cookie | Deletes the current session and clears the cookie. |
+| POST | `/logout-all` | cookie | Deletes all sessions for the user. |
+| GET | `/me` | cookie | Returns the public user fields only. |
+| DELETE | `/account` | cookie + JSON body | Body `{ "password": "…" }` confirms and irreversibly deletes the account (database cascades remove all user data), then clears the cookie. |
+
+Validation (via `express-validator`): emails are trimmed, lowercased and capped
+at 254 characters (matching the case-sensitive unique index on `users.email`);
+passwords are capped at 72 characters (bcrypt limit); unknown body fields are
+ignored; token query/body values must be strings.
+
+Session handling:
+
+- 32 random bytes (256 bits) hex-encoded; only the SHA-256 hash is stored in
+  `sessions.token_hash`.
+- Cookie `session_token` (development) or `__Host-session_token` (production):
+  `HttpOnly`, `SameSite=Lax`, `Path=/`, expiry matching the session, and
+  `Secure` in production.
+- A new token is issued on every login; expired sessions never authenticate
+  even before they are purged.
+
+### Email links and the frontend
+
+Email links point at the web client, not the API:
+
+- verification: `{APP_URL}/verify-email?token=…`
+- password reset: `{APP_URL}/reset-password?token=…`
+- "account exists" notice links to `{APP_URL}/forgot-password`
+
+The frontend pages read `token` from the query string and call
+`GET /v1/auth/verify-email?token=…` or `POST /v1/auth/reset-password`
+respectively, which avoids consuming tokens with GET prefetchers/scanners.
+
+## Maintenance
+
+Expired sessions, verification tokens and password resets (and used reset
+tokens) are purged automatically every `CLEANUP_INTERVAL_SECONDS` by a timer in
+`src/server.js` (started once immediately, unref'd so it does not hold the
+process open), or on demand with `npm run db:cleanup` for external schedulers.
+The server also logs and shuts down cleanly on `SIGINT`/`SIGTERM` (with a 10 s
+forced-exit fallback) and on unhandled rejections/exceptions.
+
+## Database rules
+
+- **Migrations only — never `prisma db push`.** CHECK constraints, native enum
+  types, triggers, deferred constraint triggers and `app_day()` live in
+  `prisma/migrations/*/migration.sql` and would be dropped by `db push`.
+- **The app owns its timezone.** Every "today"/"year" decision goes through
+  `app_day(user.timezone)` (or the same 03:00 rule in application code).
+- **Atomic habit creation.** Inserting a `habits` row and its first
+  `habit_schedules` row must happen in one transaction; deferred triggers
+  reject a habit without a schedule and reject deleting a habit's last schedule.
+
+Rules enforced by the database (see the migration for exact definitions):
+
+| Rule | Where |
+| --- | --- |
+| `locale` ∈ `en`, `fr`; `check_ins.status` ∈ `done`, `skipped` | native enum types |
+| `users.timezone` is a valid IANA name | `users_validate_timezone` trigger |
+| `users.email` non-blank and unique; duplicate returns `409` | CHECK + unique index `users_email_key` |
+| Verification / reset token hashes are unique and expire after creation | CHECK + unique constraints |
+| Session token is 64 lowercase hex chars, `expires_at > created_at` | `sessions` CHECK constraints |
+| Goal year ∈ 2026–2100; titles, journal bodies, AI kinds not blank | CHECK constraints |
+| Habit/task milestone must belong to the same goal | composite FK `(milestone_id, goal_id)` |
+| Deleting a milestone unlinks habits/tasks | `milestones_unlink_children` trigger |
+| Deleting a goal/user cascades (goals, milestones, habits, schedules, check-ins, tasks, journal, AI requests, sessions, tokens) | FK `ON DELETE CASCADE` |
+| Habit starts at `MIN(habit_schedules.effective_from)` and always has ≥ 1 schedule | deferred triggers |
+| Measurable vs yes/no schedule rules; `unit` immutable per habit | CHECK constraints + `habit_schedules_validate` trigger |
+| Check-in day within habit start and the user's current diary day; amount rules; skip budget per calendar month | `check_ins_validate` + deferred `check_ins_enforce_skip_budget` triggers |
+| Journal entries cannot be future-dated | `journal_entries_validate_day` trigger |
+| `updated_at` maintained even for raw SQL updates | `touch_updated_at` triggers |
+
+Rules that remain application responsibilities: authorization/ownership
+checks on every query (foreign resources return `404`), archiving hides records
+from active lists and blocks new check-ins, new schedule versions cannot start
+in the past, AI caps/retention, and validation of user input lengths.
+
+## Tests
+
+- `npm test` starts real HTTP servers on ephemeral loopback ports (via
+  `app.listen(0)` and `fetch`) backed by an in-memory `FakeAuthRepo`, fake
+  mailer and stub database. Covers registration/verification/login/logout,
+  password reset single-use semantics, account deletion, explanation-free
+  duplicate registration, `express-validator` errors and sanitization,
+  malformed JSON / oversized body / wrong content type mapping, CSRF and CORS
+  behaviour, production `__Host-` cookie + HSTS, and login rate limiting. No
+  `.env`, database or SMTP is needed.
+- `npm run test:schema` (or `bash scripts/test-schema.sh`) creates a throwaway
+  database on the local PostgreSQL socket, runs `prisma migrate deploy`, asserts
+  `prisma migrate diff` reports no drift, then executes the database invariant
+  checks (81 checks, including the email/password tables added in
+  `1_email_auth`). Set `TEST_DATABASE_URL` to use an existing disposable
+  database. Requires `psql`, `createdb`, `dropdb`. This is separate from
+  `npm test` because it needs PostgreSQL.
+
+## Deviations from the specification
+
+- **Email + password instead of Google Sign-In (FR-AUTH-01/02):** migration
+  `1_email_auth` removes `google_sub` and adds `password_hash`,
+  `email_verified_at`, `email_verifications` and `password_resets`.
+  `GET /v1/auth/verify-email` replaces the Google callback. Email is now the
+  unique login key; accounts are deleted via `DELETE /v1/auth/account`
+  (FR-AUTH-09).
+- **`JWT_SECRET` is gone:** sessions are opaque random tokens, so no JWT secret
+  is needed. `.env.example` and `loadEnv()` no longer require it.
+- **Error codes added** for the new auth flows: `invalid_json`,
+  `payload_too_large`, `unsupported_media_type`, `csrf_failed`,
+  `rate_limited`, `invalid_token`, `invalid_credentials`,
+  `email_not_verified`, `unauthenticated`.
