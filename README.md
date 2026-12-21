@@ -7,17 +7,18 @@ time).
 This repository contains:
 
 - the **Node.js + Express HTTP API** (plain JavaScript, ESM): routing, health
-  check, email+password authentication with strong password rules, request
-  validation with `express-validator`, rate limiting, security headers, CSRF
-  protection, structured logging, a central error boundary and interactive
-  Swagger UI docs generated from the route annotations;
+  check, email+password authentication with strong password rules, profile and
+  preference management, request validation with `express-validator`, rate
+  limiting, security headers, CSRF protection, structured logging, a central
+  error boundary and interactive Swagger UI docs generated from the route
+  annotations;
 - the **PostgreSQL data layer** (Prisma 7 schema and hand-written migrations,
   including constraints and triggers that Prisma cannot express);
 - the **software specification** ([`docs/Habit_Diary_Software_Specification.pdf`](docs/Habit_Diary_Software_Specification.pdf)).
 
-Only authentication and the health check are implemented so far. The `/v1`
-route group is mounted and ready for goals, habits, check-ins, journal and AI
-routes.
+So far authentication, profile/preferences and the health check are
+implemented. The `/v1` route group is mounted and ready for goals, milestones,
+habits, check-ins, journal and AI routes.
 
 ## Stack
 
@@ -101,13 +102,15 @@ src/
 │   └── logger.js               # structured JSON logger + redaction
 ├── controllers/                # HTTP adapters: read request, call service, send reply
 │   ├── auth.controller.js
-│   └── health.controller.js
+│   ├── health.controller.js
+│   └── profile.controller.js
 ├── db/prisma.js                # PrismaClient singleton using the pg driver adapter
 ├── docs/
 │   └── swagger.js              # OpenAPI components + Swagger UI mounting (/docs, /docs.json)
 ├── lib/
 │   ├── app-error.js            # typed operational errors
 │   ├── crypto.js               # random token + SHA-256 hashing
+│   ├── diary-day.js            # appDay(instant, timezone): 03:00 rollover rule
 │   ├── http-errors.js          # body-parser errors -> AppError (400/413/415)
 │   ├── mailer.js               # SMTP / Ethereal transport + password reset template
 │   ├── password-policy.js      # 8-72 chars, lower/upper/digit/special rules
@@ -124,10 +127,12 @@ src/
 │   └── health.repository.js
 ├── routes/
 │   ├── v1/index.js
-│   └── v1/auth.routes.js
+│   ├── v1/auth.routes.js
+│   └── v1/me.routes.js         # profile & preferences (/v1/me)
 └── services/                   # business rules and orchestration
     ├── auth.service.js
-    └── health.service.js
+    ├── health.service.js
+    └── profile.service.js
 
 scripts/
 ├── cleanup-expired.js          # one-off expired auth-row purge
@@ -135,8 +140,10 @@ scripts/
 
 tests/
 ├── helpers/fake-auth-repo.js   # in-memory repository, fake mailer, stub DB
-├── auth.service.test.js        # service-level tests
-└── http.test.js                # HTTP behaviour over real fetch()
+├── auth.service.test.js        # auth service tests
+├── diary-day.test.js           # 03:00 rollover boundary + DST tests
+├── http.test.js                # HTTP behaviour over real fetch()
+└── profile.service.test.js     # profile validation/update tests
 ```
 
 Request flow: `route -> controller -> service -> repository -> Prisma -> PostgreSQL`.
@@ -153,14 +160,15 @@ With the server running, open **http://localhost:3000/docs** for the interactive
 Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
 
 - The spec is assembled by `swagger-jsdoc` from `@openapi` annotations in
-  `src/app.js` (health) and `src/routes/v1/*.js` (auth), merged with reusable
-  components in `src/docs/swagger.js`.
+  `src/app.js` (health) and `src/routes/v1/*.js` (auth, profile), merged with
+  reusable components in `src/docs/swagger.js`.
 - Every mounted endpoint is listed with a descriptive summary, operation id, tag
-  and documented responses/errors: **Health** (`GET /healthz`) and **Auth**
+  and documented responses/errors: **Health** (`GET /healthz`), **Auth**
   (`POST /v1/auth/register`, `POST /v1/auth/login`,
   `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password`,
   `POST /v1/auth/logout`, `POST /v1/auth/logout-all`, `GET /v1/auth/me`,
-  `DELETE /v1/auth/account`).
+  `DELETE /v1/auth/account`) and **Profile** (`GET /v1/me`,
+  `PATCH /v1/me`).
 - Cookie auth is declared as the `sessionCookie` API-key scheme (`in: cookie`).
   In a browser, sign in through **Sign in and start a session** with *Try it
   out*; the browser stores the `HttpOnly` cookie and sends it automatically on
@@ -257,6 +265,42 @@ The frontend page reads `token` from the query string and calls
 `POST /v1/auth/reset-password` with `{ "token", "password" }`, which avoids
 consuming tokens with GET prefetchers/scanners.
 
+## Profile API (`/v1/me`)
+
+Both routes require a valid session cookie.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/me` | Returns `{ "user": { id, email, name, timezone, locale, createdAt } }`. Public fields only. |
+| PATCH | `/me` | Partially updates `name`, `timezone` and/or `locale`; returns the updated user. At least one of those fields is required. |
+
+Profile/preference rules:
+
+- **Email is read-only**; attempts to send `email` (and any other unknown fields)
+  are ignored and the stored email is never changed.
+- **`name`**: trimmed, max 100 characters; an empty/whitespace string or `null`
+  clears it to `null`. Omitting it leaves it unchanged.
+- **`timezone`**: trimmed IANA name, max 100 characters, validated against
+  PostgreSQL's `pg_timezone_names` (the same source as the database trigger). An
+  unknown timezone returns `422 validation_error` with
+  `details.fieldErrors.timezone`, never a raw database error. Changing timezone
+  affects future diary-day calculations only; stored dates are never rewritten.
+- **`locale`**: must be `en` or `fr`; trimmed and lowercased (so `FR` becomes
+  `fr`).
+- **Defaults**: new accounts start with `timezone = Africa/Douala` and
+  `locale = en`.
+- Sending `{}` or only unknown fields returns `422 validation_error` with
+  `details.fieldErrors.request`.
+
+Diary-day helper: `src/lib/diary-day.js` exports
+`appDay(instant = new Date(), timeZone = "Africa/Douala")`, returning `YYYY-MM-DD`
+with the same 03:00 local rollover as PostgreSQL's `app_day(tz)`. It handles
+DST offsets (verified for `Africa/Douala`, `Europe/Paris`, `America/New_York`
+and `Etc/UTC`) and throws `RangeError` for an invalid timezone/instant.
+
+`GET /v1/auth/me` remains available as the auth-scoped read of the same public
+fields.
+
 ## Maintenance
 
 Expired sessions and password resets (and used reset tokens) are purged
@@ -272,7 +316,8 @@ forced-exit fallback) and on unhandled rejections/exceptions.
   types, triggers, deferred constraint triggers and `app_day()` live in
   `prisma/migrations/*/migration.sql` and would be dropped by `db push`.
 - **The app owns its timezone.** Every "today"/"year" decision goes through
-  `app_day(user.timezone)` (or the same 03:00 rule in application code).
+  `app_day(user.timezone)` in SQL or the matching `appDay()` helper in
+  `src/lib/diary-day.js` (03:00 local rollover).
 - **Atomic habit creation.** Inserting a `habits` row and its first
   `habit_schedules` row must happen in one transaction; deferred triggers
   reject a habit without a schedule and reject deleting a habit's last schedule.
@@ -310,10 +355,12 @@ in the past, AI caps/retention, and validation of user input lengths.
   password-strength rules (`422 fieldErrors`), duplicate email (`409
   email_taken`, case-insensitive, including the unique-constraint race),
   login/logout, single-use atomic password reset with session revocation,
-  account deletion, `express-validator` sanitization, malformed JSON /
-  oversized body / wrong content type mapping, CSRF and CORS behaviour,
-  production `__Host-` cookie + HSTS, and login rate limiting. No `.env`,
-  database or SMTP is needed. It also asserts that every mounted route appears
+  account deletion, profile/preferences read and `PATCH /v1/me` (including
+  timezone validation against `pg_timezone_names`, read-only email, name
+  clearing and per-account isolation), `appDay()` 03:00/DST boundary tests,
+  `express-validator` sanitization, malformed JSON / oversized body / wrong
+  content type mapping, CSRF and CORS behaviour, production `__Host-` cookie +
+  HSTS, and login rate limiting. No `.env`, database or SMTP is needed. It also asserts that every mounted route appears
   in `/docs.json` with a summary, description, operation id, tag and responses,
   that `/docs` serves Swagger UI with its bundle reachable, and that
   `DOCS_ENABLED=false` disables both docs routes.

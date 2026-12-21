@@ -36,6 +36,14 @@ export class AuthRepository {
     return this.db.user.update({ where: { id }, data, select: PUBLIC_USER_SELECT });
   }
 
+  // IANA timezone names accepted by PostgreSQL (same source as the DB trigger).
+  async timezoneExists(timezone) {
+    const rows = await this.db.$queryRaw`
+      SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = ${timezone}) AS valid
+    `;
+    return rows[0]?.valid === true;
+  }
+
   deleteUser(id) {
     return this.db.user.delete({ where: { id } });
   }

@@ -29,6 +29,10 @@ const definition = {
       name: "Auth",
       description: "Registration, sessions, password recovery and account deletion",
     },
+    {
+      name: "Profile",
+      description: "Signed-in user's profile, timezone and locale preferences",
+    },
   ],
   components: {
     securitySchemes: {
@@ -159,6 +163,32 @@ const definition = {
       MeResponse: {
         type: "object",
         properties: { user: { $ref: "#/components/schemas/User" } },
+      },
+      UpdateProfileRequest: {
+        type: "object",
+        minProperties: 1,
+        properties: {
+          name: {
+            type: "string",
+            nullable: true,
+            maxLength: 100,
+            description: "Display name; trimmed, blank or null clears it. Omit to leave unchanged.",
+            example: "Alice",
+          },
+          timezone: {
+            type: "string",
+            minLength: 1,
+            maxLength: 100,
+            description: "IANA timezone accepted by PostgreSQL pg_timezone_names. Affects future diary-day calculations only.",
+            example: "Europe/Paris",
+          },
+          locale: {
+            type: "string",
+            enum: ["en", "fr"],
+            description: "UI language; case-insensitive.",
+            example: "fr",
+          },
+        },
       },
       HealthResponse: {
         type: "object",

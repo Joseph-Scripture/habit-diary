@@ -13,6 +13,7 @@ import { HealthRepository } from "./repositories/health.repository.js";
 import { HealthService } from "./services/health.service.js";
 import { AuthRepository } from "./repositories/auth.repository.js";
 import { AuthService } from "./services/auth.service.js";
+import { ProfileService } from "./services/profile.service.js";
 
 function appendVary(res, ...values) {
   const existing = res.getHeader("Vary");
@@ -41,6 +42,7 @@ export function createApp({ db, env, corsOrigins, mailer, authRepository }) {
 
   const authRepo = authRepository || new AuthRepository(db);
   const authService = new AuthService(authRepo, env, mailer);
+  const profileService = new ProfileService(authRepo);
   app.locals.authService = authService; // used by authenticate middleware
 
   const limiters = createRateLimiters();
@@ -169,7 +171,7 @@ export function createApp({ db, env, corsOrigins, mailer, authRepository }) {
    *         $ref: '#/components/responses/ServiceUnavailable'
    */
   app.get("/healthz", limiters.health, healthController.check);
-  app.use("/v1", limiters.api, createV1Router({ authService, limiters }));
+  app.use("/v1", limiters.api, createV1Router({ authService, profileService, limiters }));
 
   // 404
   app.use((req, res) => {

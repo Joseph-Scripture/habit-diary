@@ -40,9 +40,23 @@ export class FakeAuthRepo {
 
   async updateUser(id, data) {
     const user = this.users.get(id);
+    if (!user) {
+      const err = new Error("Record not found");
+      err.code = "P2025";
+      throw err;
+    }
     Object.assign(user, data, { updatedAt: new Date() });
     const { passwordHash: _omit, ...publicUser } = user;
     return { ...publicUser };
+  }
+
+  async timezoneExists(timezone) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async deleteUser(id) {

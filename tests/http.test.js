@@ -288,6 +288,155 @@ test("logout and logout-all revoke sessions and clear the cookie", async (t) => 
   assert.equal(app.repo.sessions.size, 0);
 });
 
+test("profile endpoints require authentication and persist profile/preferences updates", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const unauthGet = await request(app.base, "/v1/me", { method: "GET" });
+  assert.equal(unauthGet.res.status, 401);
+  assert.equal(unauthGet.data.error.code, "unauthenticated");
+  const unauthPatch = await request(app.base, "/v1/me", {
+    method: "PATCH",
+    body: { name: "Nobody" },
+    headers: { origin: ORIGIN },
+  });
+  assert.equal(unauthPatch.res.status, 401);
+
+  await request(app.base, "/v1/auth/register", {
+    body: { email: "alice@example.com", password: PASSWORD, name: "Alice" },
+  });
+  await request(app.base, "/v1/auth/register", {
+    body: { email: "bob@example.com", password: PASSWORD, name: "Bob" },
+  });
+  const aliceCookie = (await request(app.base, "/v1/auth/login", {
+    body: { email: "alice@example.com", password: PASSWORD },
+  })).res.headers.getSetCookie().find((c) => c.startsWith("session_token=")).split(";")[0];
+  const bobCookie = (await request(app.base, "/v1/auth/login", {
+    body: { email: "bob@example.com", password: PASSWORD },
+  })).res.headers.getSetCookie().find((c) => c.startsWith("session_token=")).split(";")[0];
+
+  const before = await request(app.base, "/v1/me", { method: "GET", cookie: aliceCookie });
+  assert.equal(before.res.status, 200);
+  assert.equal(before.data.user.email, "alice@example.com");
+  assert.equal(before.data.user.name, "Alice");
+  assert.equal(before.data.user.timezone, "Africa/Douala");
+  assert.equal(before.data.user.locale, "en");
+  assert.equal(before.data.user.passwordHash, undefined);
+  assert.equal(before.data.user.updatedAt, undefined);
+
+  // Cross-origin PATCH is blocked and changes nothing.
+  const blocked = await request(app.base, "/v1/me", {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: { origin: "http://evil.example" },
+    body: { name: "Hacked" },
+  });
+  assert.equal(blocked.res.status, 403);
+  assert.equal(blocked.data.error.code, "csrf_failed");
+  assert.equal((await app.repo.findUserByEmail("alice@example.com")).name, "Alice");
+
+  const patch = await request(app.base, "/v1/me", {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: { origin: ORIGIN },
+    body: {
+      name: "  Alice Cooper  ",
+      timezone: " Europe/Paris ",
+      locale: "FR",
+      email: "hacked@example.com",
+      role: "admin",
+    },
+  });
+  assert.equal(patch.res.status, 200);
+  assert.equal(patch.data.user.name, "Alice Cooper");
+  assert.equal(patch.data.user.timezone, "Europe/Paris");
+  assert.equal(patch.data.user.locale, "fr");
+  assert.equal(patch.data.user.email, "alice@example.com");
+  assert.equal(patch.data.user.passwordHash, undefined);
+  assert.equal(patch.data.user.role, undefined);
+
+  const after = await request(app.base, "/v1/me", { method: "GET", cookie: aliceCookie });
+  assert.equal(after.res.status, 200);
+  assert.deepEqual(after.data.user, patch.data.user);
+
+  const aliceStored = await app.repo.findUserByEmail("alice@example.com");
+  assert.equal(aliceStored.email, "alice@example.com");
+  assert.equal(aliceStored.timezone, "Europe/Paris");
+  assert.equal(aliceStored.locale, "fr");
+
+  // Another account is untouched.
+  const bob = await request(app.base, "/v1/me", { method: "GET", cookie: bobCookie });
+  assert.equal(bob.data.user.name, "Bob");
+  assert.equal(bob.data.user.timezone, "Africa/Douala");
+  assert.equal(bob.data.user.locale, "en");
+});
+
+test("PATCH /v1/me validates name, timezone, locale and clears name with blank/null", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const { cookie } = await registerAndLogin(app.base);
+  const cases = [
+    [{ timezone: "Mars/Olympus" }, "timezone", /Invalid IANA timezone/],
+    [{ timezone: 123 }, "timezone", /must be a string/],
+    [{ timezone: "   " }, "timezone", /between 1 and 100/],
+    [{ locale: "de" }, "locale", /one of: en, fr/],
+    [{ locale: null }, "locale", /must be a string/],
+    [{ name: 5 }, "name", /must be a string/],
+    [{ name: "x".repeat(101) }, "name", /at most 100/],
+    [{}, "request", /At least one/],
+    [{ email: "new@example.com" }, "request", /At least one/],
+  ];
+
+  for (const [body, field, pattern] of cases) {
+    const res = await request(app.base, "/v1/me", {
+      method: "PATCH",
+      cookie,
+      headers: { origin: ORIGIN },
+      body,
+    });
+    assert.equal(res.res.status, 422, `expected 422 for ${JSON.stringify(body)}`);
+    assert.equal(res.data.error.code, "validation_error");
+    const messages = res.data.error.details.fieldErrors[field] || [];
+    assert.ok(messages.some((m) => pattern.test(m)), `expected ${pattern} in ${JSON.stringify(messages)}`);
+  }
+
+  // Failed updates left the profile untouched.
+  const unchanged = await request(app.base, "/v1/me", { method: "GET", cookie });
+  assert.equal(unchanged.data.user.email, "alice@example.com");
+  assert.equal(unchanged.data.user.timezone, "Africa/Douala");
+  assert.equal(unchanged.data.user.locale, "en");
+  assert.equal(unchanged.data.user.name, null);
+
+  const blank = await request(app.base, "/v1/me", {
+    method: "PATCH",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { name: "   " },
+  });
+  assert.equal(blank.res.status, 200);
+  assert.equal(blank.data.user.name, null);
+
+  const nullName = await request(app.base, "/v1/me", {
+    method: "PATCH",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { name: null },
+  });
+  assert.equal(nullName.res.status, 200);
+  assert.equal(nullName.data.user.name, null);
+
+  const singleField = await request(app.base, "/v1/me", {
+    method: "PATCH",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { locale: "fr" },
+  });
+  assert.equal(singleField.res.status, 200);
+  assert.equal(singleField.data.user.locale, "fr");
+  assert.equal(singleField.data.user.timezone, "Africa/Douala");
+});
+
 test("CSRF guard blocks cross-origin writes and CORS always varies on Origin", async (t) => {
   const app = await start();
   t.after(() => app.close());
@@ -378,7 +527,7 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
   const spec = specRes.data;
   assert.equal(spec.openapi, "3.0.3");
   assert.equal(spec.info.title, "Habit Diary API");
-  assert.deepEqual(spec.tags.map((tag) => tag.name), ["Health", "Auth"]);
+  assert.deepEqual(spec.tags.map((tag) => tag.name), ["Health", "Auth", "Profile"]);
 
   const expected = {
     "get /healthz": "Check API and database health",
@@ -389,6 +538,8 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "post /v1/auth/logout-all": "Sign out of all sessions",
     "get /v1/auth/me": "Get the signed-in user's profile",
     "delete /v1/auth/account": "Delete the signed-in user's account",
+    "get /v1/me": "Get the signed-in user's profile and preferences",
+    "patch /v1/me": "Update profile and preferences",
   };
 
   const documented = {};
@@ -411,7 +562,16 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
   assert.equal(new Set(ids).size, ids.length);
   assert.deepEqual(spec.paths["/v1/auth/me"].get.security, [{ sessionCookie: [] }]);
   assert.deepEqual(spec.paths["/v1/auth/account"].delete.security, [{ sessionCookie: [] }]);
+  assert.deepEqual(spec.paths["/v1/me"].get.security, [{ sessionCookie: [] }]);
+  assert.deepEqual(spec.paths["/v1/me"].patch.security, [{ sessionCookie: [] }]);
   assert.equal(spec.components.securitySchemes.sessionCookie.in, "cookie");
+
+  // Profile update documents at least one optional field.
+  const updateProfile = spec.components.schemas.UpdateProfileRequest;
+  assert.equal(updateProfile.minProperties, 1);
+  assert.deepEqual(updateProfile.properties.locale.enum, ["en", "fr"]);
+  assert.ok(updateProfile.properties.timezone);
+  assert.ok(updateProfile.properties.name);
 
   // Registration documents success with the user plus the duplicate-email error.
   assert.ok(spec.paths["/v1/auth/register"].post.responses["201"]);

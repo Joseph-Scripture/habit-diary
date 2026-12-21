@@ -84,3 +84,37 @@ export const resetPasswordRules = [
 ];
 
 export const deleteAccountRules = [existingPassword()];
+
+export const updateProfileRules = [
+  body("name")
+    .optional({ values: "null" })
+    .isString().withMessage("Name must be a string.").bail()
+    .trim()
+    .isLength({ max: 100 }).withMessage("Name must be at most 100 characters.")
+    .customSanitizer((value) => (value === "" ? null : value)),
+  body("timezone")
+    .optional()
+    .isString().withMessage("Timezone must be a string.").bail()
+    .trim()
+    .isLength({ min: 1, max: 100 }).withMessage("Timezone must be between 1 and 100 characters."),
+  body("locale")
+    .optional()
+    .isString().withMessage("Locale must be a string.").bail()
+    .trim()
+    .toLowerCase()
+    .isIn(["en", "fr"]).withMessage("Locale must be one of: en, fr."),
+  (req, _res, next) => {
+    const body = req.body || {};
+    if (body.name === undefined && body.timezone === undefined && body.locale === undefined) {
+      return next(new AppError({
+        statusCode: 422,
+        code: "validation_error",
+        message: "The request contains invalid data.",
+        details: {
+          fieldErrors: { request: ["At least one of name, timezone, or locale must be provided."] },
+        },
+      }));
+    }
+    return next();
+  },
+];
