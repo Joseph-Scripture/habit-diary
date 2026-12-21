@@ -148,6 +148,7 @@ scripts/
 tests/
 ├── helpers/fake-auth-repo.js   # in-memory repository, fake mailer, stub DB
 ├── helpers/fake-habit-repo.js  # in-memory goals/habits/schedules/monthly plans
+├── auth.repository.test.js     # repository query/method tests
 ├── auth.service.test.js        # auth service tests
 ├── diary-day.test.js           # 03:00 rollover boundary + DST tests
 ├── habit.service.test.js       # habit + monthly plan validation/service tests

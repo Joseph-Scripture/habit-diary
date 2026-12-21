@@ -107,7 +107,10 @@ export class AuthRepository {
   // ── Maintenance ──────────────────────────────────────────────────────────
 
   async purgeExpired(now = new Date()) {
-    const [sessions, passwordResets] = await this.db.$transaction([
+    // Cleanup is best-effort maintenance and needs no cross-table atomicity;
+    // two plain deletes avoid a transaction when the database connection is
+    // cold (e.g. Neon's first request after idle).
+    const [sessions, passwordResets] = await Promise.all([
       this.db.session.deleteMany({ where: { expiresAt: { lt: now } } }),
       this.db.passwordReset.deleteMany({
         where: { OR: [{ expiresAt: { lt: now } }, { usedAt: { not: null } }] },
