@@ -6,6 +6,7 @@ import { AppError } from "./lib/app-error.js";
 import { errorHandler } from "./middlewares/error-handler.js";
 import { createRateLimiters } from "./middlewares/rate-limit.js";
 import { createSameOriginGuard } from "./middlewares/require-same-origin.js";
+import { mountApiDocs } from "./docs/swagger.js";
 import { createV1Router } from "./routes/v1/index.js";
 import { HealthController } from "./controllers/health.controller.js";
 import { HealthRepository } from "./repositories/health.repository.js";
@@ -59,10 +60,17 @@ export function createApp({ db, env, corsOrigins, mailer, authRepository }) {
 
   // Security headers
   app.use((req, res, next) => {
+    // Swagger UI needs its own inline bootstrapping script/styles.
+    const isDocs = req.path === "/docs" || req.path.startsWith("/docs/");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader(
+      "Content-Security-Policy",
+      isDocs
+        ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+        : "default-src 'none'; frame-ancestors 'none'",
+    );
     if (env.NODE_ENV === "production") {
       res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     }
@@ -134,6 +142,32 @@ export function createApp({ db, env, corsOrigins, mailer, authRepository }) {
 
   // ── Routes ────────────────────────────────────────────────────────────────
 
+  // Interactive API documentation (Swagger UI): GET /docs and GET /docs.json
+  if (env.DOCS_ENABLED !== false) mountApiDocs(app);
+
+  /**
+   * @openapi
+   * /healthz:
+   *   get:
+   *     tags: [Health]
+   *     summary: Check API and database health
+   *     description: Reports whether the API can query PostgreSQL. Returns `503` with `Retry-After` when the database is unreachable.
+   *     operationId: checkHealth
+   *     responses:
+   *       200:
+   *         description: API and database are healthy.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/HealthResponse'
+   *             example:
+   *               status: ok
+   *               database: up
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   *       503:
+   *         $ref: '#/components/responses/ServiceUnavailable'
+   */
   app.get("/healthz", limiters.health, healthController.check);
   app.use("/v1", limiters.api, createV1Router({ authService, limiters }));
 

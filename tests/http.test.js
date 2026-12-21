@@ -315,6 +315,76 @@ test("production uses __Host- cookie prefix, Secure and HSTS", async (t) => {
   assert.equal(me.data.user.email, "alice@example.com");
 });
 
+test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const specRes = await request(app.base, "/docs.json", { method: "GET" });
+  assert.equal(specRes.res.status, 200);
+  const spec = specRes.data;
+  assert.equal(spec.openapi, "3.0.3");
+  assert.equal(spec.info.title, "Habit Diary API");
+  assert.deepEqual(spec.tags.map((tag) => tag.name), ["Health", "Auth"]);
+
+  const expected = {
+    "get /healthz": "Check API and database health",
+    "post /v1/auth/register": "Register a new account",
+    "get /v1/auth/verify-email": "Verify an email address",
+    "post /v1/auth/resend-verification": "Resend the verification email",
+    "post /v1/auth/login": "Sign in and start a session",
+    "post /v1/auth/forgot-password": "Request a password reset link",
+    "post /v1/auth/reset-password": "Reset the password with a reset token",
+    "post /v1/auth/logout": "Sign out of the current session",
+    "post /v1/auth/logout-all": "Sign out of all sessions",
+    "get /v1/auth/me": "Get the signed-in user's profile",
+    "delete /v1/auth/account": "Delete the signed-in user's account",
+  };
+
+  const documented = {};
+  for (const [path, item] of Object.entries(spec.paths)) {
+    for (const [method, operation] of Object.entries(item)) {
+      documented[`${method} ${path}`] = operation.summary;
+      assert.ok(operation.summary, `${method} ${path} needs a summary`);
+      assert.ok(operation.description, `${method} ${path} needs a description`);
+      assert.ok(operation.operationId, `${method} ${path} needs an operationId`);
+      assert.ok(operation.tags?.length, `${method} ${path} needs a tag`);
+      assert.ok(Object.keys(operation.responses).length > 0, `${method} ${path} needs responses`);
+    }
+  }
+  assert.deepEqual(documented, expected);
+
+  // Operation ids are unique, and cookie-authenticated routes declare security.
+  const ids = Object.values(spec.paths).flatMap((item) => Object.values(item).map((op) => op.operationId));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(spec.paths["/v1/auth/me"].get.security, [{ sessionCookie: [] }]);
+  assert.deepEqual(spec.paths["/v1/auth/account"].delete.security, [{ sessionCookie: [] }]);
+  assert.equal(spec.components.securitySchemes.sessionCookie.in, "cookie");
+
+  // Swagger UI page is served with a CSP that permits its inline bootstrap.
+  const ui = await request(app.base, "/docs", { method: "GET" });
+  assert.equal(ui.res.status, 200);
+  assert.match(ui.res.headers.get("content-type"), /text\/html/);
+  assert.match(String(ui.data), /Swagger UI|swagger-ui/i);
+  const uiCsp = ui.res.headers.get("content-security-policy");
+  assert.match(uiCsp, /default-src 'self'/);
+  assert.match(uiCsp, /'unsafe-inline'/);
+  assert.equal(ui.res.headers.get("x-powered-by"), null);
+
+  // The Swagger UI JavaScript bundle is reachable.
+  const bundle = await fetch(`${app.base}/docs/swagger-ui-bundle.js`, { redirect: "follow" });
+  assert.equal(bundle.status, 200);
+  assert.match(bundle.headers.get("content-type"), /javascript/);
+
+  // API responses keep the strict CSP.
+  const health = await request(app.base, "/healthz", { method: "GET" });
+  assert.equal(health.res.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
+
+  // Documentation can be switched off via DOCS_ENABLED=false.
+  const disabled = await start({ env: { DOCS_ENABLED: false } });
+  t.after(() => disabled.close());
+  assert.equal((await request(disabled.base, "/docs.json", { method: "GET" })).res.status, 404);
+});
+
 test("failed logins are rate limited per IP + email with 429 and Retry-After", async (t) => {
   const app = await start();
   t.after(() => app.close());

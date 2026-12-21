@@ -65,7 +65,18 @@ export function loadEnv() {
     return parsed;
   };
 
+  const parseBool = (name, defaultValue) => {
+    const value = raw[name];
+    if (value === undefined || value === "") return defaultValue;
+    const normalised = String(value).trim().toLowerCase();
+    if (["true", "1", "yes"].includes(normalised)) return true;
+    if (["false", "0", "no"].includes(normalised)) return false;
+    errors.push(`${name} must be true or false`);
+    return defaultValue;
+  };
+
   // ── HTTP / CORS ───────────────────────────────────────────────────────────
+  const docsEnabled = parseBool("DOCS_ENABLED", true);
   const rawCors = raw.CORS_ORIGINS ?? (nodeEnv === "production" ? "" : "http://localhost:5173");
   const corsOrigins = rawCors
     .split(",")
@@ -113,6 +124,7 @@ export function loadEnv() {
     NODE_ENV: nodeEnv,
     HOST: raw.HOST || "0.0.0.0",
     PORT: readInt("PORT", 3000, { min: 1, max: 65535 }),
+    DOCS_ENABLED: docsEnabled,
     TRUST_PROXY: readInt("TRUST_PROXY", 0, { min: 0, max: 10 }),
     DATABASE_URL: databaseUrl,
     DATABASE_URL_POOLED: raw.DATABASE_URL_POOLED || databaseUrl,

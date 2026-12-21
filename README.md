@@ -9,7 +9,8 @@ This repository contains:
 - the **Node.js + Express HTTP API** (plain JavaScript, ESM): routing, health
   check, email+password authentication, request validation with
   `express-validator`, rate limiting, security headers, CSRF protection,
-  structured logging and a central error boundary;
+  structured logging, a central error boundary and interactive Swagger UI docs
+  generated from the route annotations;
 - the **PostgreSQL data layer** (Prisma 7 schema and hand-written migrations,
   including constraints and triggers that Prisma cannot express);
 - the **software specification** ([`docs/Habit_Diary_Software_Specification.pdf`](docs/Habit_Diary_Software_Specification.pdf)).
@@ -30,6 +31,7 @@ routes.
 | Passwords | `bcryptjs` (cost 12) |
 | Email | `nodemailer` 10 |
 | Config | `dotenv` + fail-fast validation in `src/config/env.js` |
+| API docs | OpenAPI 3.0 via `swagger-jsdoc` annotations, served by `swagger-ui-express` |
 | Logging | Zero-dependency JSON logger with redaction in `src/config/logger.js` |
 | Tests | Node.js built-in test runner (`node --test`) against a real ephemeral HTTP server and an in-memory repository |
 
@@ -75,6 +77,7 @@ issues (values are never printed). `.env` is git-ignored.
 | `NODE_ENV` | `development` | `development`, `test` or `production` |
 | `HOST` | `0.0.0.0` | Bind address |
 | `PORT` | `3000` | HTTP port |
+| `DOCS_ENABLED` | `true` | Serve Swagger UI at `/docs` and OpenAPI JSON at `/docs.json`; set `false` to hide docs (e.g. in production) |
 | `TRUST_PROXY` | `0` | Number of trusted reverse-proxy hops. Leave `0` when directly exposed; a higher value lets clients spoof `X-Forwarded-For` (which rate limiting keys on) |
 | `CORS_ORIGINS` | `http://localhost:5173` (required in production) | Comma-separated browser origins allowed with credentials |
 | `APP_URL` | `http://localhost:5173` | Base URL of the **web client** used to build links in emails |
@@ -101,6 +104,8 @@ src/
 │   ├── auth.controller.js
 │   └── health.controller.js
 ├── db/prisma.js                # PrismaClient singleton using the pg driver adapter
+├── docs/
+│   └── swagger.js              # OpenAPI components + Swagger UI mounting (/docs, /docs.json)
 ├── lib/
 │   ├── app-error.js            # typed operational errors
 │   ├── crypto.js               # random token + SHA-256 hashing
@@ -142,6 +147,34 @@ objects except through plain arguments; repositories hold every Prisma query.
 app without listening. Tests inject an in-memory repository and fake mailer;
 `server.js` is the only place that calls `listen()`.
 
+## API documentation (Swagger UI)
+
+With the server running, open **http://localhost:3000/docs** for the interactive
+Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
+
+- The spec is assembled by `swagger-jsdoc` from `@openapi` annotations in
+  `src/app.js` (health) and `src/routes/v1/*.js` (auth), merged with reusable
+  components in `src/docs/swagger.js`.
+- Every mounted endpoint is listed with a descriptive summary, operation id, tag
+  and documented responses/errors: **Health** (`GET /healthz`) and **Auth**
+  (`POST /v1/auth/register`, `GET /v1/auth/verify-email`,
+  `POST /v1/auth/resend-verification`, `POST /v1/auth/login`,
+  `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password`,
+  `POST /v1/auth/logout`, `POST /v1/auth/logout-all`, `GET /v1/auth/me`,
+  `DELETE /v1/auth/account`).
+- Cookie auth is declared as the `sessionCookie` API-key scheme (`in: cookie`).
+  In a browser, sign in through **Sign in and start a session** with *Try it
+  out*; the browser stores the `HttpOnly` cookie and sends it automatically on
+  the other endpoints.
+- Swagger UI routes (`/docs`, `/docs/*`) get a relaxed CSP that allows the UI's
+  inline bootstrap script/styles; all other routes keep the strict
+  `default-src 'none'` policy.
+- Set `DOCS_ENABLED=false` to disable `/docs` and `/docs.json` (both then
+  return `404`). Docs are on by default in every environment.
+- **Adding future routes:** annotate the route with an `@openapi` block in
+  `src/routes/v1/*.js` (or `src/app.js` for top-level routes) — new files under
+  `src/routes/v1/` are picked up automatically.
+
 ## HTTP conventions
 
 - JSON request/response; UTF-8. Only `Content-Type: application/json` is
@@ -155,6 +188,8 @@ app without listening. Tests inject an in-memory repository and fake mailer;
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP
   `default-src 'none'; frame-ancestors 'none'`, `Cache-Control: no-store`, and
   `Strict-Transport-Security` in production. `X-Powered-By` is disabled.
+  Swagger UI paths (`/docs`, `/docs/*`) use a relaxed CSP that permits the UI's
+  own inline script and styles.
 - CORS: allow-listed origins get `Access-Control-Allow-Origin` (reflected),
   `Access-Control-Allow-Credentials: true` and `x-request-id` exposed.
   `Vary: Origin` is always sent; preflight responses also vary on
@@ -272,7 +307,10 @@ in the past, AI caps/retention, and validation of user input lengths.
   duplicate registration, `express-validator` errors and sanitization,
   malformed JSON / oversized body / wrong content type mapping, CSRF and CORS
   behaviour, production `__Host-` cookie + HSTS, and login rate limiting. No
-  `.env`, database or SMTP is needed.
+  `.env`, database or SMTP is needed. It also asserts that every mounted route
+  appears in `/docs.json` with a summary, description, operation id, tag and
+  responses, that `/docs` serves Swagger UI with its bundle reachable, and that
+  `DOCS_ENABLED=false` disables both docs routes.
 - `npm run test:schema` (or `bash scripts/test-schema.sh`) creates a throwaway
   database on the local PostgreSQL socket, runs `prisma migrate deploy`, asserts
   `prisma migrate diff` reports no drift, then executes the database invariant
