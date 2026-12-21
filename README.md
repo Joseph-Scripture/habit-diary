@@ -104,9 +104,13 @@ src/
 │   └── logger.js               # structured JSON logger + redaction
 ├── controllers/                # HTTP adapters: read request, call service, send reply
 │   ├── auth.controller.js
+│   ├── goal.controller.js
 │   ├── habit.controller.js
 │   ├── health.controller.js
-│   └── profile.controller.js
+│   ├── milestone.controller.js
+│   ├── profile.controller.js
+│   ├── task.controller.js
+│   └── today.controller.js
 ├── db/prisma.js                # PrismaClient singleton using the pg driver adapter
 ├── docs/
 │   └── swagger.js              # OpenAPI components + Swagger UI mounting (/docs, /docs.json)
@@ -116,7 +120,9 @@ src/
 │   ├── date-only.js            # YYYY-MM-DD validation/conversion + month arithmetic
 │   ├── diary-day.js            # appDay(instant, timezone): 03:00 rollover rule
 │   ├── http-errors.js          # body-parser errors -> AppError (400/413/415)
+│   ├── input-rules.js          # shared title/description/year/date/bool normalizers
 │   ├── mailer.js               # SMTP / Ethereal transport + password reset template
+│   ├── pagination.js           # opaque offset cursors + { items, nextCursor }
 │   ├── password-policy.js      # 8-72 chars, lower/upper/digit/special rules
 │   ├── prisma-errors.js        # Prisma / PostgreSQL errors -> AppError
 │   └── session-cookie.js       # cookie name/options helpers (__Host- in production)
@@ -128,18 +134,27 @@ src/
 │   └── validate.js             # express-validator chains + 422 formatter
 ├── repositories/               # all Prisma queries
 │   ├── auth.repository.js
-│   ├── habit.repository.js
+│   ├── goal.repository.js      # goals, milestones and tasks
+│   ├── habit.repository.js     # habits, schedules, check-ins, monthly plans, Today
 │   └── health.repository.js
 ├── routes/
 │   ├── v1/index.js
 │   ├── v1/auth.routes.js
-│   ├── v1/habits.routes.js     # habits + monthly plans (/v1/habits)
-│   └── v1/me.routes.js         # profile & preferences (/v1/me)
+│   ├── v1/checkIns.routes.js   # check-ins by habit and day (/v1/check-ins)
+│   ├── v1/goals.routes.js      # goals, milestones and tasks under a goal (/v1/goals)
+│   ├── v1/habits.routes.js     # habits, schedules, check-ins, plans (/v1/habits)
+│   ├── v1/me.routes.js         # profile & preferences (/v1/me)
+│   ├── v1/milestones.routes.js # milestone read/update/delete (/v1/milestones)
+│   ├── v1/tasks.routes.js      # task read/update/delete (/v1/tasks)
+│   └── v1/today.routes.js      # daily view (/v1/today)
 └── services/                   # business rules and orchestration
     ├── auth.service.js
+    ├── goal.service.js
     ├── habit.service.js
     ├── health.service.js
-    └── profile.service.js
+    ├── milestone.service.js
+    ├── profile.service.js
+    └── task.service.js
 
 scripts/
 ├── cleanup-expired.js          # one-off expired auth-row purge
@@ -147,10 +162,12 @@ scripts/
 
 tests/
 ├── helpers/fake-auth-repo.js   # in-memory repository, fake mailer, stub DB
-├── helpers/fake-habit-repo.js  # in-memory goals/habits/schedules/monthly plans
+├── helpers/fake-habit-repo.js  # in-memory goals/milestones/tasks/habits/schedules/check-ins/plans
 ├── auth.repository.test.js     # repository query/method tests
 ├── auth.service.test.js        # auth service tests
+├── daily-tracking.service.test.js # schedule versions, check-ins, skip budget, Today
 ├── diary-day.test.js           # 03:00 rollover boundary + DST tests
+├── goal-planning.service.test.js  # goals, milestones, tasks rules and ordering
 ├── habit.service.test.js       # habit + monthly plan validation/service tests
 ├── http.test.js                # HTTP behaviour over real fetch()
 └── profile.service.test.js     # profile validation/update tests
@@ -160,7 +177,7 @@ Request flow: `route -> controller -> service -> repository -> Prisma -> Postgre
 Controllers never query Prisma; services never touch Express request/response
 objects except through plain arguments; repositories hold every Prisma query.
 
-`createApp({ db, env, corsOrigins, mailer, authRepository, habitRepository })`
+`createApp({ db, env, corsOrigins, mailer, authRepository, habitRepository, goalRepository })`
 returns an Express app without listening. Tests inject in-memory repositories
 and a fake mailer; `server.js` is the only place that calls `listen()`.
 
@@ -170,17 +187,20 @@ With the server running, open **http://localhost:3000/docs** for the interactive
 Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
 
 - The spec is assembled by `swagger-jsdoc` from `@openapi` annotations in
-  `src/app.js` (health) and `src/routes/v1/*.js` (auth, profile, habits), merged
-  with reusable components in `src/docs/swagger.js`.
+  `src/app.js` (health) and `src/routes/v1/*.js` (auth, profile, habits, today,
+  goals, milestones, tasks), merged with reusable components in
+  `src/docs/swagger.js`.
 - Every mounted endpoint is listed with a descriptive summary, operation id, tag
   and documented responses/errors: **Health** (`GET /healthz`), **Auth**
   (`POST /v1/auth/register`, `POST /v1/auth/login`,
   `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password`,
   `POST /v1/auth/logout`, `POST /v1/auth/logout-all`, `GET /v1/auth/me`,
-  `DELETE /v1/auth/account`), **Profile** (`GET /v1/me`, `PATCH /v1/me`) and
-  **Habits** (`GET /v1/habits`, `POST /v1/habits`, `GET /v1/habits/{id}`,
-  `PATCH /v1/habits/{id}`, `DELETE /v1/habits/{id}`,
-  `PATCH /v1/habits/{habitId}/months/{monthId}`).
+  `DELETE /v1/auth/account`), **Profile** (`GET /v1/me`, `PATCH /v1/me`),
+  **Habits** (`/v1/habits` CRUD, monthly entries, schedule versions, check-ins
+  and `/v1/check-ins/{habitId}/{day}`), **Today** (`GET /v1/today`),
+  **Goals** (`/v1/goals` CRUD), **Milestones** (`/v1/goals/{goalId}/milestones`
+  and `/v1/milestones/{id}`) and **Tasks** (`/v1/goals/{goalId}/tasks` and
+  `/v1/tasks/{id}`).
 - Cookie auth is declared as the `sessionCookie` API-key scheme (`in: cookie`).
   In a browser, sign in through **Sign in and start a session** with *Try it
   out*; the browser stores the `HttpOnly` cookie and sends it automatically on
@@ -326,6 +346,15 @@ signed-in user; another account's habit, monthly entry or goal returns `404`.
 | PATCH | `/habits/:id` | Updates `title` and/or `archived` (at least one required). Archiving hides the habit from the active list; unarchiving clears it. |
 | DELETE | `/habits/:id` | Permanently deletes the habit; schedules, monthly entries and check-ins cascade. Returns `{ "message": "Habit deleted." }`. |
 | PATCH | `/habits/:habitId/months/:monthId` | Updates one monthly entry's `description` and/or toggles `completed` (at least one required). `completed: true` sets `completedAt` if empty, preserving an existing timestamp; `false` clears it. |
+| GET | `/habits/:id/schedules` | Lists the habit's schedule versions, newest `effectiveFrom` first, as `{ "schedules": [...] }`. |
+| POST | `/habits/:id/schedules` | Appends a schedule version effective on/after the current diary day and returns `201 { "schedule": {...} }`. |
+| GET | `/habits/:id/schedules/effective` | Returns `{ "day", "schedule" }` for the version applicable on `?day=` (default: current diary day); `schedule` is `null` before the habit start date. |
+| PATCH | `/habits/:id/schedules/:effectiveFrom` | Corrects the schedule version effective today in place (today only). |
+| GET | `/habits/:id/check-ins` | Lists check-ins in `?from=&to=` (default: current diary month, max 366 days), oldest first, with `skipBudget` for the month of `from`. |
+| PUT | `/habits/:id/check-ins` | Idempotently records/updates a check-in; `day` defaults to the current diary day. Returns `{ "checkIn": {...} }`. |
+| GET | `/check-ins/:habitId/:day` | Returns one check-in as `{ "checkIn": {...} }` or `404`. |
+| PUT | `/check-ins/:habitId/:day` | Idempotently records/updates the check-in for the path day (authoritative); returns `{ "checkIn": {...} }`. |
+| DELETE | `/check-ins/:habitId/:day` | Clears a recorded check-in and returns `{ "message": "Check-in deleted." }`. |
 
 ### Creating a habit with a monthly plan
 
@@ -372,6 +401,150 @@ signed-in user; another account's habit, monthly entry or goal returns `404`.
 - **AI toggle (later):** the same monthly-entry shape can be produced as
   proposals by an AI endpoint; nothing is saved until the client submits the
   normal create/update endpoints.
+
+## Daily tracking API (schedules, check-ins, Today)
+
+All routes require a valid session cookie and are scoped to the signed-in user
+(foreign habits return `404 not_found`).
+
+### Schedule versions
+
+- **Append-only history.** A habit's schedule is a list of versions keyed by
+  `effectiveFrom` (`YYYY-MM-DD`). `POST /v1/habits/:id/schedules` appends a
+  version whose `effectiveFrom` defaults to the current diary day and must be
+  on or after it; past dates return `422 schedule_effective_in_past` and an
+  existing date returns `409 schedule_exists`. Duplicate/historical versions
+  cannot be overwritten.
+- **Immutable unit.** Measurable vs yes/no (`unit` / `targetAmount`) is fixed for
+  the lifetime of the habit; changing it in any version returns
+  `422 unit_immutable`. Other omitted fields default from the newest existing
+  version; validation follows the creation rules (`timesPerWeek` 1–7,
+  `skipsPerMonth` 0–31, boolean `paused`, positive `targetAmount` with ≤ 2
+  decimals paired with a ≤ 40-char `unit`).
+- **Today's version** may be corrected in place with
+  `PATCH /v1/habits/:id/schedules/:effectiveFrom` only when `effectiveFrom`
+  equals the current diary day. Past versions are read-only
+  (`422 schedule_effective_in_past`); future versions return
+  `422 schedule_not_editable` and must be edited as new versions after they take
+  effect. At least one of `timesPerWeek`, `unit`, `targetAmount`,
+  `skipsPerMonth` or `paused` is required (`422 fieldErrors.request`).
+- Schedule responses serialize as `{ effectiveFrom, timesPerWeek, unit,
+  targetAmount, skipsPerMonth, paused, createdAt }`; `currentSchedule` on habit
+  and Today responses is the version effective on the current diary day (future
+  versions are never used as the current schedule).
+- Archived habits and habits under archived goals reject new schedule versions
+  with `409 habit_archived` / `goal_archived`.
+
+### Check-ins
+
+- **Idempotent upsert** keyed by `(habit, day)`: `PUT /v1/habits/:id/check-ins`
+  defaults `day` to the current diary day; `PUT /v1/check-ins/:habitId/:day`
+  uses the path day. Both return `{ "checkIn": { habitId, day, status, amount,
+  createdAt, updatedAt } }`; repeated writes update the same row and preserve
+  `created_at`. Earlier days may be backfilled; days before the habit start
+  date return `422 checkin_before_start` and days after the current diary day
+  return `422 checkin_in_future`.
+- **Status and amount rules.** `status` is `done` or `skipped`. For a measurable
+  habit, `done` requires a positive `amount` with at most 2 decimals
+  (`422 amount_required` / `invalid_amount`); `skipped` requires no amount
+  (`422 amount_not_allowed`). Yes/no habits never accept an amount
+  (`422 amount_not_allowed`).
+- **Skip budget.** Skipped days count against the calendar month's
+  `skipsPerMonth` limit. Updating the same skipped day does not double-count;
+  changing a skipped day to `done` frees one skip and a new month resets the
+  budget. Exhausted skips return `409 skip_budget_exhausted` with
+  `details: { limit, used, remaining, month }` whether caught in the service or
+  mapped from the database trigger.
+- **Archived and paused days.** Archived habits or habits under archived goals
+  reject **new** check-ins with `409 habit_archived` / `goal_archived`, while
+  existing check-ins remain editable. During a `paused` schedule version
+  check-ins remain optional and are still accepted.
+- `GET /v1/habits/:id/check-ins` returns `{ from, to, checkIns, skipBudget }`
+  where `skipBudget` is `{ month, limit, used, remaining }` for the month of
+  `from` (limit is `null` if no schedule covers that month). Ranges over 366
+  days or with `from > to` return `422 validation_error`.
+
+### Today
+
+`GET /v1/today` returns the aggregate read model for the current diary day
+(03:00 local rollover in the user's timezone):
+
+```json
+{
+  "diaryDay": "2026-12-21",
+  "timezone": "Africa/Douala",
+  "habits": [
+    {
+      "id": 1,
+      "title": "Morning run",
+      "goalId": 1,
+      "currentSchedule": { "effectiveFrom": "2026-12-01", "timesPerWeek": 3, "unit": "km", "targetAmount": 5, "skipsPerMonth": 2, "paused": false },
+      "todayCheckIn": null,
+      "expected": true,
+      "skipBudget": { "month": "2026-12", "limit": 2, "used": 0, "remaining": 2 }
+    }
+  ]
+}
+```
+
+Active non-archived habits under active goals whose applicable schedule version
+is not paused are returned, oldest first, with the current schedule, today's
+check-in (or `null`) and the month's skip budget. Archived habits, habits under
+archived goals and paused habits are excluded. Later extensions add tasks,
+journal entries and highlights.
+
+## Goals, milestones and tasks API
+
+All routes require a valid session cookie. Every query is scoped to the
+signed-in user; foreign ids return `404 not_found`. The hidden per-year default
+goal (`isDefault: true`, used by habits created without `goalId`) is excluded
+from every goal endpoint: it never appears in lists and cannot be fetched,
+updated or deleted through `/v1/goals`.
+
+### Goals (`/v1/goals`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/goals` | Lists visible goals as `{ items, nextCursor }`. Query `year` (2026–2100), `archived` (`true`/`false`, default `false`), `limit` (1–100, default 20) and opaque `cursor`. Ordered by archived state (active first), year descending, creation order. Each card has `counts: { milestones, habits, tasks, checkIns, schedules }`. |
+| POST | `/goals` | Creates a goal with required `title` (trimmed 1–200), optional `description` (≤ 2,000; blank/null stores `null`) and optional `year` (2026–2100, defaults to the diary year). Returns `201 { "goal": {...} }` with zeroed counts. |
+| GET | `/goals/:id` | Goal detail: `{ goal }` including `milestones` (position order), `habits` (current schedule + monthly plan), `tasks` (default task order), `counts` and derived `progress` (`milestones.total/completed`, `habits.total/active`, `tasks.total/completed`). |
+| PATCH | `/goals/:id` | Updates `title`, `description`, `year` and/or `archived` (at least one required). Archiving sets `archivedAt` once; unarchiving clears it. Returns the updated detail. |
+| DELETE | `/goals/:id` | Permanently deletes the goal and cascades to its milestones, tasks, habits, schedules, check-ins and monthly plans. Returns `{ "message": "Goal deleted." }`. |
+
+### Milestones (`/v1/goals/:goalId/milestones`, `/v1/milestones`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/goals/:goalId/milestones` | Returns `{ "milestones": [...] }` ordered by `position` then `id`. |
+| POST | `/goals/:goalId/milestones` | Creates a milestone (`title` required 1–200; optional `description` ≤ 2,000, `dueDate` `YYYY-MM-DD`, non-negative `position`). Omitted `position` appends after the current maximum. Returns `201 { "milestone": {...} }`. |
+| PUT | `/goals/:goalId/milestones/order` | Atomically reorders milestones. Body `{ "milestoneIds": [...] }` must contain every milestone of the goal exactly once with no foreign ids or duplicates (`422 fieldErrors.milestoneIds` otherwise). Writes positions `0..n-1` in one transaction and returns `{ "milestones": [...] }`. |
+| GET | `/v1/milestones/:id` | Returns `{ "milestone": {...} }`. |
+| PATCH | `/v1/milestones/:id` | Updates `title`, `description`, `dueDate`, `position` and/or `completed` (at least one required). `dueDate: null` clears it; `completed: true` sets `completedAt` if empty and preserves an existing timestamp, `false` clears it. |
+| DELETE | `/v1/milestones/:id` | Deletes the milestone and returns `{ "message": "Milestone deleted." }`. Habits and tasks attached to it survive in the same goal with `milestoneId` set to `null` via the database trigger. |
+
+Milestone responses serialize as `{ id, goalId, title, description, dueDate,
+position, completedAt, createdAt, updatedAt }`.
+
+### Tasks (`/v1/goals/:goalId/tasks`, `/v1/tasks`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/goals/:goalId/tasks` | Paginated `{ items, nextCursor }`. Optional filters: `milestoneId`, `status` (`open`/`completed`), `due` (`overdue`, `due_today` (alias `today`), `upcoming`, `none`), `limit` (1–100, default 20), opaque `cursor`. Default order: open before completed (`completedAt` asc nulls first), `dueDate` asc with nulls last, creation order, id. Due states are relative to the user's current diary day. |
+| POST | `/goals/:goalId/tasks` | Creates a task with required `title` (trimmed 1–200) and optional `dueDate` (`YYYY-MM-DD`) and `milestoneId`. The milestone must belong to the same goal; otherwise `422 fieldErrors.milestoneId`. Returns `201 { "task": {...} }`. |
+| GET | `/v1/tasks/:id` | Returns `{ "task": {...} }`. |
+| PATCH | `/v1/tasks/:id` | Updates `title`, `dueDate`, `milestoneId` and/or `completed` (at least one required). `dueDate: null` clears the date; `milestoneId: null` unlinks the milestone, while a non-null milestone must belong to the task's current goal (`422 fieldErrors.milestoneId`); `completed` follows the same preserve/clear semantics as milestones. Re-parenting to another goal is not supported. |
+| DELETE | `/v1/tasks/:id` | Deletes the task and returns `{ "message": "Task deleted." }`. |
+
+Task responses serialize as `{ id, goalId, milestoneId, title, dueDate,
+completedAt, createdAt, updatedAt }`.
+
+### Pagination
+
+Goal and task lists (and `GET /v1/goals`) use opaque base64url offset cursors:
+pass the previous response's `nextCursor` as `cursor`; `nextCursor` is `null` on
+the last page. `limit` defaults to 20 and must be 1–100; invalid `limit` or
+`cursor` returning `422 validation_error` with `fieldErrors.limit` /
+`fieldErrors.cursor`. Lists are stable for a fixed ordering and dataset.
 
 ## Maintenance
 
@@ -434,11 +607,19 @@ in the past, AI caps/retention, and validation of user input lengths.
   clearing and per-account isolation), habits (active listing after login,
   atomic creation with default/explicit goal, first schedule and 1–12 monthly
   descriptions, 03:00 diary-month rollover, monthly completion/editing,
-  archive/unarchive, deletion, CSRF and cross-account isolation), `appDay()`
-  03:00/DST boundary tests, `express-validator` sanitization, malformed JSON /
-  oversized body / wrong content type mapping, CSRF and CORS behaviour,
-  production `__Host-` cookie + HSTS, and login rate limiting. No `.env`,
-  database or SMTP is needed. It also asserts that every mounted route appears
+  archive/unarchive, deletion, CSRF and cross-account isolation), daily
+  tracking (append-only schedule versions, today-only correction, immutable
+  unit, idempotent check-ins/backfill, measurable vs yes/no rules, skip budget
+  and month reset, archived/paused behavior, `getToday()` rollover and
+  future-version resolution), goals/milestones/tasks (year default and
+  validation, archive lifecycle and archived filter, counts/progress, hidden
+  default goal exclusion, milestone positions/atomic reorder/completion toggles,
+  milestone deletion unlink, cross-goal task milestone 422, due-state filters
+  against the diary day, default ordering, opaque cursor pagination and cascade
+  deletes), `appDay()` 03:00/DST boundary tests, `express-validator`
+  sanitization, malformed JSON / oversized body / wrong content type mapping,
+  CSRF and CORS behaviour, production `__Host-` cookie + HSTS, and login rate
+  limiting. No `.env`, database or SMTP is needed. It also asserts that every mounted route appears
   in `/docs.json` with a summary, description, operation id, tag and responses,
   that `/docs` serves Swagger UI with its bundle reachable, and that
   `DOCS_ENABLED=false` disables both docs routes.
@@ -478,3 +659,15 @@ in the past, AI caps/retention, and validation of user input lengths.
   `payload_too_large`, `unsupported_media_type`, `csrf_failed`,
   `rate_limited`, `invalid_token`, `invalid_credentials`, `email_taken`,
   `unauthenticated`.
+- **Daily tracking and planning implementations:** schedule versions are
+  append-only keyed by `effectiveFrom` (only today's version is correctable in
+  place; future versions are added and become current on their effective day);
+  check-in writes are idempotent `(habit, day)` upserts with stable business
+  codes (`habit_archived`, `goal_archived`, `skip_budget_exhausted`,
+  `checkin_before_start`, `checkin_in_future`, `amount_required`,
+  `invalid_amount`, `amount_not_allowed`, `schedule_exists`,
+  `schedule_effective_in_past`, `schedule_not_editable`, `unit_immutable`).
+  Goals created implicitly by habits use the hidden per-year default goal and
+  are intentionally absent from goal endpoints. Goal and task lists are cursor
+  paginated (`{ items, nextCursor }`), while milestone lists are bounded plain
+  arrays.

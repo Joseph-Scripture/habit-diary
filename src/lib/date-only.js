@@ -28,3 +28,19 @@ export function addMonths(dateOnly, count) {
   const date = new Date(Date.UTC(year, monthIndex, 1));
   return date.toISOString().slice(0, 10);
 }
+
+export function addDays(dateOnly, days) {
+  const date = dateOnlyToDate(dateOnly);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function lastDayOfMonth(dateOnly) {
+  return addDays(addMonths(monthStartOf(dateOnly), 1), -1);
+}
+
+export function daysBetween(fromDateOnly, toDateOnly) {
+  return Math.round(
+    (dateOnlyToDate(toDateOnly).getTime() - dateOnlyToDate(fromDateOnly).getTime()) / 86_400_000,
+  );
+}

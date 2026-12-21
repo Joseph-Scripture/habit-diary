@@ -3,6 +3,7 @@ const GOAL_SELECT = {
   year: true,
   title: true,
   description: true,
+  isDefault: true,
   archivedAt: true,
 };
 
@@ -23,8 +24,9 @@ const HABIT_INCLUDE = {
 
 const LIST_INCLUDE = {
   ...HABIT_INCLUDE,
-  // Current schedule only: newest effective_from first, one row.
-  schedules: { orderBy: { effectiveFrom: "desc" }, take: 1 },
+  // All versions (newest first) so the service can select the one effective today;
+  // future versions must not masquerade as the current schedule.
+  schedules: { orderBy: { effectiveFrom: "desc" } },
 };
 
 const DETAIL_INCLUDE = {
@@ -40,7 +42,7 @@ export class HabitRepository {
   findGoalForUser(userId, goalId) {
     return this.db.goal.findFirst({
       where: { id: goalId, userId },
-      select: { ...GOAL_SELECT, archivedAt: true },
+      select: GOAL_SELECT,
     });
   }
 
@@ -127,5 +129,81 @@ export class HabitRepository {
 
   updateHabitMonth(monthId, data) {
     return this.db.habitMonth.update({ where: { id: monthId }, data });
+  }
+
+  // ── Schedule versions ────────────────────────────────────────────────────
+
+  findSchedule(habitId, effectiveFrom) {
+    return this.db.habitSchedule.findUnique({
+      where: { habitId_effectiveFrom: { habitId, effectiveFrom } },
+    });
+  }
+
+  createSchedule(habitId, data) {
+    return this.db.habitSchedule.create({
+      data: { habitId, ...data },
+    });
+  }
+
+  updateSchedule(habitId, effectiveFrom, data) {
+    return this.db.habitSchedule.update({
+      where: { habitId_effectiveFrom: { habitId, effectiveFrom } },
+      data,
+    });
+  }
+
+  // ── Check-ins ─────────────────────────────────────────────────────────────
+
+  findCheckIn(habitId, day) {
+    return this.db.checkIn.findUnique({
+      where: { habitId_day: { habitId, day } },
+    });
+  }
+
+  upsertCheckIn(habitId, day, { status, amount }) {
+    return this.db.checkIn.upsert({
+      where: { habitId_day: { habitId, day } },
+      create: { habitId, day, status, amount },
+      update: { status, amount },
+    });
+  }
+
+  deleteCheckIn(habitId, day) {
+    return this.db.checkIn.delete({
+      where: { habitId_day: { habitId, day } },
+    });
+  }
+
+  listCheckInsForHabit(habitId, { from, to }) {
+    return this.db.checkIn.findMany({
+      where: { habitId, day: { gte: from, lte: to } },
+      orderBy: { day: "asc" },
+    });
+  }
+
+  // ── Today ─────────────────────────────────────────────────────────────────
+
+  listHabitsForToday(userId, { day, monthStart, nextMonthStart }) {
+    return this.db.habit.findMany({
+      where: {
+        archivedAt: null,
+        goal: { userId, archivedAt: null },
+        schedules: { some: { effectiveFrom: { lte: day } } },
+      },
+      include: {
+        goal: { select: GOAL_SELECT },
+        milestone: { select: MILESTONE_SELECT },
+        schedules: {
+          where: { effectiveFrom: { lte: day } },
+          orderBy: { effectiveFrom: "desc" },
+          take: 1,
+        },
+        checkIns: {
+          where: { day: { gte: monthStart, lt: nextMonthStart } },
+          orderBy: { day: "asc" },
+        },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
   }
 }

@@ -35,7 +35,23 @@ const definition = {
     },
     {
       name: "Habits",
-      description: "Habits, their first schedule and per-habit monthly plans",
+      description: "Habits, schedule versions, check-ins and per-habit monthly plans",
+    },
+    {
+      name: "Today",
+      description: "Aggregate read model for the current diary day",
+    },
+    {
+      name: "Goals",
+      description: "Yearly goals, counts, archive lifecycle and detail views",
+    },
+    {
+      name: "Milestones",
+      description: "Goal milestones, completion toggles and atomic reordering",
+    },
+    {
+      name: "Tasks",
+      description: "Goal tasks, due states, completion toggles and filters",
     },
   ],
   components: {
@@ -266,6 +282,364 @@ const definition = {
           },
         },
       },
+      SkipBudget: {
+        type: "object",
+        properties: {
+          month: { type: "string", example: "2026-12" },
+          limit: { type: "integer", nullable: true, example: 2 },
+          used: { type: "integer", example: 0 },
+          remaining: { type: "integer", nullable: true, example: 2 },
+        },
+      },
+      CheckIn: {
+        type: "object",
+        properties: {
+          habitId: { type: "integer", example: 1 },
+          day: { type: "string", format: "date", example: "2026-12-21" },
+          status: { type: "string", enum: ["done", "skipped"], example: "done" },
+          amount: { type: "number", nullable: true, example: 5 },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      CheckInResponse: {
+        type: "object",
+        properties: { checkIn: { $ref: "#/components/schemas/CheckIn" } },
+      },
+      CheckInListResponse: {
+        type: "object",
+        properties: {
+          from: { type: "string", format: "date", example: "2026-12-01" },
+          to: { type: "string", format: "date", example: "2026-12-31" },
+          checkIns: { type: "array", items: { $ref: "#/components/schemas/CheckIn" } },
+          skipBudget: { $ref: "#/components/schemas/SkipBudget" },
+        },
+      },
+      UpsertCheckInRequest: {
+        type: "object",
+        required: ["status"],
+        properties: {
+          day: {
+            type: "string",
+            format: "date",
+            description: "Target diary day (defaults to today on /v1/habits/{id}/check-ins; ignored on the day-path form).",
+            example: "2026-12-21",
+          },
+          status: { type: "string", enum: ["done", "skipped"], example: "done" },
+          amount: {
+            type: "number",
+            nullable: true,
+            description: "Positive amount with at most 2 decimals for a measurable habit's done check-in; omit/null otherwise.",
+            example: 5,
+          },
+        },
+      },
+      CreateScheduleRequest: {
+        type: "object",
+        properties: {
+          effectiveFrom: {
+            type: "string",
+            format: "date",
+            description: "Defaults to the current diary day; must not be in the past.",
+            example: "2026-12-28",
+          },
+          timesPerWeek: { type: "integer", minimum: 1, maximum: 7, description: "Defaults to the newest existing version." },
+          unit: { type: "string", nullable: true, maxLength: 40, description: "Immutable across versions; valid only together with targetAmount." },
+          targetAmount: { type: "number", nullable: true, description: "Positive, max 2 decimals; valid only together with unit." },
+          skipsPerMonth: { type: "integer", minimum: 0, maximum: 31 },
+          paused: { type: "boolean", description: "true pauses expectations from effectiveFrom onward; check-ins remain optional." },
+        },
+      },
+      UpdateScheduleRequest: {
+        type: "object",
+        minProperties: 1,
+        properties: {
+          timesPerWeek: { type: "integer", minimum: 1, maximum: 7 },
+          unit: { type: "string", nullable: true, maxLength: 40 },
+          targetAmount: { type: "number", nullable: true },
+          skipsPerMonth: { type: "integer", minimum: 0, maximum: 31 },
+          paused: { type: "boolean" },
+        },
+      },
+      ScheduleResponse: {
+        type: "object",
+        properties: { schedule: { $ref: "#/components/schemas/HabitSchedule" } },
+      },
+      ScheduleListResponse: {
+        type: "object",
+        properties: {
+          schedules: { type: "array", items: { $ref: "#/components/schemas/HabitSchedule" } },
+        },
+      },
+      EffectiveScheduleResponse: {
+        type: "object",
+        properties: {
+          day: { type: "string", format: "date", example: "2026-12-21" },
+          schedule: {
+            allOf: [{ $ref: "#/components/schemas/HabitSchedule" }],
+            nullable: true,
+          },
+        },
+      },
+      TodayHabit: {
+        type: "object",
+        properties: {
+          id: { type: "integer", example: 1 },
+          title: { type: "string", example: "Morning run" },
+          goalId: { type: "integer", example: 1 },
+          milestoneId: { type: "integer", nullable: true },
+          archivedAt: { type: "string", format: "date-time", nullable: true },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+          goal: { type: "object", nullable: true },
+          milestone: { type: "object", nullable: true },
+          currentSchedule: { $ref: "#/components/schemas/HabitSchedule" },
+          todayCheckIn: {
+            allOf: [{ $ref: "#/components/schemas/CheckIn" }],
+            nullable: true,
+          },
+          expected: { type: "boolean", example: true },
+          skipBudget: { $ref: "#/components/schemas/SkipBudget" },
+        },
+      },
+      TodayResponse: {
+        type: "object",
+        properties: {
+          diaryDay: { type: "string", format: "date", example: "2026-12-21" },
+          timezone: { type: "string", example: "Africa/Douala" },
+          habits: { type: "array", items: { $ref: "#/components/schemas/TodayHabit" } },
+        },
+      },
+      GoalCounts: {
+        type: "object",
+        properties: {
+          milestones: { type: "integer", example: 2 },
+          habits: { type: "integer", example: 1 },
+          tasks: { type: "integer", example: 3 },
+          checkIns: { type: "integer", example: 12 },
+          schedules: { type: "integer", example: 2 },
+        },
+      },
+      Goal: {
+        type: "object",
+        properties: {
+          id: { type: "integer", example: 1 },
+          year: { type: "integer", minimum: 2026, maximum: 2100, example: 2026 },
+          title: { type: "string", minLength: 1, maxLength: 200, example: "Read more books" },
+          description: { type: "string", nullable: true, maxLength: 2000 },
+          isDefault: { type: "boolean", example: false },
+          archivedAt: { type: "string", format: "date-time", nullable: true },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+          counts: { $ref: "#/components/schemas/GoalCounts" },
+        },
+      },
+      GoalDetail: {
+        allOf: [
+          { $ref: "#/components/schemas/Goal" },
+          {
+            type: "object",
+            properties: {
+              milestones: {
+                type: "array",
+                description: "Milestones in position order.",
+                items: { $ref: "#/components/schemas/Milestone" },
+              },
+              habits: {
+                type: "array",
+                description: "Habits of the goal with current schedule summary and monthly plan.",
+                items: { $ref: "#/components/schemas/Habit" },
+              },
+              tasks: {
+                type: "array",
+                description: "Tasks in default task order.",
+                items: { $ref: "#/components/schemas/Task" },
+              },
+              progress: {
+                type: "object",
+                properties: {
+                  milestones: {
+                    type: "object",
+                    properties: {
+                      total: { type: "integer", example: 2 },
+                      completed: { type: "integer", example: 1 },
+                    },
+                  },
+                  habits: {
+                    type: "object",
+                    properties: {
+                      total: { type: "integer", example: 1 },
+                      active: { type: "integer", example: 1 },
+                    },
+                  },
+                  tasks: {
+                    type: "object",
+                    properties: {
+                      total: { type: "integer", example: 3 },
+                      completed: { type: "integer", example: 1 },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+      CreateGoalRequest: {
+        type: "object",
+        required: ["title"],
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 200, example: "Read more books" },
+          description: {
+            type: "string",
+            nullable: true,
+            maxLength: 2000,
+            description: "Optional description; blank or null stores null.",
+          },
+          year: {
+            type: "integer",
+            minimum: 2026,
+            maximum: 2100,
+            description: "Defaults to the year of the user's current diary day.",
+            example: 2026,
+          },
+        },
+      },
+      UpdateGoalRequest: {
+        type: "object",
+        minProperties: 1,
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 200 },
+          description: { type: "string", nullable: true, maxLength: 2000 },
+          year: { type: "integer", minimum: 2026, maximum: 2100 },
+          archived: { type: "boolean", description: "true archives the goal, false unarchives it." },
+        },
+      },
+      GoalResponse: {
+        type: "object",
+        properties: { goal: { $ref: "#/components/schemas/GoalDetail" } },
+      },
+      GoalListResponse: {
+        type: "object",
+        properties: {
+          items: { type: "array", items: { $ref: "#/components/schemas/Goal" } },
+          nextCursor: { type: "string", nullable: true, example: null },
+        },
+      },
+      Milestone: {
+        type: "object",
+        properties: {
+          id: { type: "integer", example: 1 },
+          goalId: { type: "integer", example: 1 },
+          title: { type: "string", minLength: 1, maxLength: 200, example: "Finish first book" },
+          description: { type: "string", nullable: true, maxLength: 2000 },
+          dueDate: { type: "string", format: "date", nullable: true, example: "2026-03-31" },
+          position: { type: "integer", minimum: 0, example: 0 },
+          completedAt: { type: "string", format: "date-time", nullable: true },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      CreateMilestoneRequest: {
+        type: "object",
+        required: ["title"],
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 200, example: "Finish first book" },
+          description: { type: "string", nullable: true, maxLength: 2000 },
+          dueDate: { type: "string", format: "date", nullable: true, example: "2026-03-31" },
+          position: {
+            type: "integer",
+            minimum: 0,
+            description: "Omit to append after the current maximum position.",
+          },
+        },
+      },
+      UpdateMilestoneRequest: {
+        type: "object",
+        minProperties: 1,
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 200 },
+          description: { type: "string", nullable: true, maxLength: 2000 },
+          dueDate: { type: "string", format: "date", nullable: true },
+          position: { type: "integer", minimum: 0 },
+          completed: { type: "boolean", description: "true sets completedAt if empty, false clears it." },
+        },
+      },
+      ReorderMilestonesRequest: {
+        type: "object",
+        required: ["milestoneIds"],
+        properties: {
+          milestoneIds: {
+            type: "array",
+            description: "Complete ordered list of milestone ids for the goal.",
+            items: { type: "integer", minimum: 1 },
+            example: [3, 1, 2],
+          },
+        },
+      },
+      MilestoneResponse: {
+        type: "object",
+        properties: { milestone: { $ref: "#/components/schemas/Milestone" } },
+      },
+      MilestoneListResponse: {
+        type: "object",
+        properties: {
+          milestones: { type: "array", items: { $ref: "#/components/schemas/Milestone" } },
+        },
+      },
+      Task: {
+        type: "object",
+        properties: {
+          id: { type: "integer", example: 1 },
+          goalId: { type: "integer", example: 1 },
+          milestoneId: { type: "integer", nullable: true, example: 1 },
+          title: { type: "string", minLength: 1, maxLength: 200, example: "Buy the first book" },
+          dueDate: { type: "string", format: "date", nullable: true, example: "2026-01-15" },
+          completedAt: { type: "string", format: "date-time", nullable: true },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      CreateTaskRequest: {
+        type: "object",
+        required: ["title"],
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 200, example: "Buy the first book" },
+          dueDate: { type: "string", format: "date", nullable: true, example: "2026-01-15" },
+          milestoneId: {
+            type: "integer",
+            minimum: 1,
+            nullable: true,
+            description: "A milestone belonging to the same goal.",
+          },
+        },
+      },
+      UpdateTaskRequest: {
+        type: "object",
+        minProperties: 1,
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 200 },
+          dueDate: { type: "string", format: "date", nullable: true },
+          milestoneId: {
+            type: "integer",
+            minimum: 1,
+            nullable: true,
+            description: "A milestone of the same goal; null unlinks the milestone.",
+          },
+          completed: { type: "boolean", description: "true sets completedAt if empty, false clears it." },
+        },
+      },
+      TaskResponse: {
+        type: "object",
+        properties: { task: { $ref: "#/components/schemas/Task" } },
+      },
+      TaskListResponse: {
+        type: "object",
+        properties: {
+          items: { type: "array", items: { $ref: "#/components/schemas/Task" } },
+          nextCursor: { type: "string", nullable: true, example: null },
+        },
+      },
       CreateHabitRequest: {
         type: "object",
         required: ["title", "months"],
@@ -369,6 +743,62 @@ const definition = {
         required: true,
         schema: { type: "integer", minimum: 1 },
         description: "Habit id.",
+      },
+      CheckInHabitId: {
+        in: "path",
+        name: "habitId",
+        required: true,
+        schema: { type: "integer", minimum: 1 },
+        description: "Habit id.",
+      },
+      CheckInDay: {
+        in: "path",
+        name: "day",
+        required: true,
+        schema: { type: "string", format: "date" },
+        description: "Diary day (YYYY-MM-DD).",
+      },
+      GoalId: {
+        in: "path",
+        name: "id",
+        required: true,
+        schema: { type: "integer", minimum: 1 },
+        description: "Goal id.",
+      },
+      GoalPathId: {
+        in: "path",
+        name: "goalId",
+        required: true,
+        schema: { type: "integer", minimum: 1 },
+        description: "Goal id.",
+      },
+      MilestoneId: {
+        in: "path",
+        name: "id",
+        required: true,
+        schema: { type: "integer", minimum: 1 },
+        description: "Milestone id.",
+      },
+      TaskId: {
+        in: "path",
+        name: "id",
+        required: true,
+        schema: { type: "integer", minimum: 1 },
+        description: "Task id.",
+      },
+      Limit: {
+        in: "query",
+        name: "limit",
+        required: false,
+        schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+        description: "Page size (1–100).",
+      },
+      Cursor: {
+        in: "query",
+        name: "cursor",
+        required: false,
+        schema: { type: "string" },
+        description: "Opaque nextCursor returned by the previous page.",
       },
     },
     responses: {

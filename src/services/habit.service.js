@@ -5,12 +5,15 @@ import {
   dateOnlyToDate,
   toDateOnly,
   monthStartOf,
+  lastDayOfMonth,
   addMonths,
+  daysBetween,
 } from "../lib/date-only.js";
 
 const MAX_MONTHS = 12;
 const MAX_DESCRIPTION_LENGTH = 2000;
 const MAX_TARGET_AMOUNT = 9999999999.99;
+const MAX_CHECKIN_RANGE_DAYS = 366;
 
 const fieldError = (field, message) =>
   new AppError({
@@ -20,8 +23,14 @@ const fieldError = (field, message) =>
     details: { fieldErrors: { [field]: [message] } },
   });
 
+const codeError = (statusCode, code, message, details) =>
+  new AppError({ statusCode, code, message, ...(details ? { details } : {}) });
+
 const notFound = (message) =>
   new AppError({ statusCode: 404, code: "not_found", message });
+
+const hasOwn = (object, key) =>
+  object !== null && typeof object === "object" && Object.prototype.hasOwnProperty.call(object, key);
 
 function normalizeTitle(value) {
   if (typeof value !== "string") throw fieldError("title", "Title must be a string.");
@@ -85,6 +94,62 @@ function normalizeUnit(value) {
   return unit;
 }
 
+function normalizeTimesPerWeek(value) {
+  if (!Number.isInteger(value) || value < 1 || value > 7) {
+    throw fieldError("schedule.timesPerWeek", "timesPerWeek must be an integer between 1 and 7.");
+  }
+  return value;
+}
+
+function normalizeSkipsPerMonth(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 31) {
+    throw fieldError("schedule.skipsPerMonth", "skipsPerMonth must be an integer between 0 and 31.");
+  }
+  return value;
+}
+
+function normalizePaused(value) {
+  if (typeof value !== "boolean") {
+    throw fieldError("schedule.paused", "paused must be a boolean.");
+  }
+  return value;
+}
+
+function normalizeScheduleValues(input, base, { lockedUnit } = {}) {
+  const schedule = input || {};
+
+  const timesPerWeek = schedule.timesPerWeek === undefined
+    ? (base?.timesPerWeek ?? 7)
+    : normalizeTimesPerWeek(schedule.timesPerWeek);
+  const skipsPerMonth = schedule.skipsPerMonth === undefined
+    ? (base?.skipsPerMonth ?? 2)
+    : normalizeSkipsPerMonth(schedule.skipsPerMonth);
+  const paused = schedule.paused === undefined
+    ? (base?.paused ?? false)
+    : normalizePaused(schedule.paused);
+
+  const hasUnit = hasOwn(schedule, "unit") && schedule.unit !== undefined;
+  const unit = hasUnit ? normalizeUnit(schedule.unit) : (base?.unit ?? null);
+
+  if (lockedUnit !== undefined && hasUnit && unit !== lockedUnit) {
+    throw codeError(422, "unit_immutable", "A habit's unit cannot change across schedule versions.");
+  }
+
+  const hasTarget = hasOwn(schedule, "targetAmount") && schedule.targetAmount !== undefined;
+  const targetAmount = hasTarget
+    ? normalizeTargetAmount(schedule.targetAmount)
+    : (base?.targetAmount === undefined ? null : (base.targetAmount === null ? null : Number(base.targetAmount)));
+
+  if (unit === null && targetAmount !== null) {
+    throw fieldError("schedule.unit", "Unit is required when targetAmount is provided.");
+  }
+  if (unit !== null && targetAmount === null) {
+    throw fieldError("schedule.targetAmount", "Target amount is required when unit is provided.");
+  }
+
+  return { timesPerWeek, unit, targetAmount, skipsPerMonth, paused };
+}
+
 function normalizeSchedule(input, today) {
   if (input !== undefined && (input === null || typeof input !== "object" || Array.isArray(input))) {
     throw fieldError("schedule", "Schedule must be an object.");
@@ -102,41 +167,40 @@ function normalizeSchedule(input, today) {
     throw fieldError("schedule.effectiveFrom", "effectiveFrom cannot be in the future.");
   }
 
-  const timesPerWeek = schedule.timesPerWeek === undefined ? 7 : schedule.timesPerWeek;
-  if (!Number.isInteger(timesPerWeek) || timesPerWeek < 1 || timesPerWeek > 7) {
-    throw fieldError("schedule.timesPerWeek", "timesPerWeek must be an integer between 1 and 7.");
-  }
-
-  const skipsPerMonth = schedule.skipsPerMonth === undefined ? 2 : schedule.skipsPerMonth;
-  if (!Number.isInteger(skipsPerMonth) || skipsPerMonth < 0 || skipsPerMonth > 31) {
-    throw fieldError("schedule.skipsPerMonth", "skipsPerMonth must be an integer between 0 and 31.");
-  }
-
-  const paused = schedule.paused === undefined ? false : schedule.paused;
-  if (typeof paused !== "boolean") {
-    throw fieldError("schedule.paused", "paused must be a boolean.");
-  }
-
-  const unit = normalizeUnit(schedule.unit);
-  const targetAmount = normalizeTargetAmount(schedule.targetAmount);
-  if (unit === null && targetAmount !== null) {
-    throw fieldError("schedule.unit", "Unit is required when targetAmount is provided.");
-  }
-  if (unit !== null && targetAmount === null) {
-    throw fieldError("schedule.targetAmount", "Target amount is required when unit is provided.");
-  }
-
+  const defaults = { timesPerWeek: 7, unit: null, targetAmount: null, skipsPerMonth: 2, paused: false };
   return {
     effectiveFrom: dateOnlyToDate(effectiveFrom),
-    timesPerWeek,
-    unit,
-    targetAmount,
-    skipsPerMonth,
-    paused,
+    ...normalizeScheduleValues(schedule, defaults),
   };
 }
 
-function serializeSchedule(schedule) {
+function normalizeCheckInAmount(value) {
+  if (typeof value !== "number" && typeof value !== "string") {
+    throw codeError(422, "invalid_amount", "Amount must be a number.", {
+      fieldErrors: { amount: ["Amount must be a number."] },
+    });
+  }
+  const text = String(value).trim();
+  const amount = Number(text);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw codeError(422, "invalid_amount", "Amount must be greater than 0.", {
+      fieldErrors: { amount: ["Amount must be greater than 0."] },
+    });
+  }
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) {
+    throw codeError(422, "invalid_amount", "Amount must have at most 2 decimal places.", {
+      fieldErrors: { amount: ["Amount must have at most 2 decimal places."] },
+    });
+  }
+  if (amount > MAX_TARGET_AMOUNT) {
+    throw codeError(422, "invalid_amount", "Amount is too large.", {
+      fieldErrors: { amount: ["Amount is too large."] },
+    });
+  }
+  return amount;
+}
+
+export function serializeSchedule(schedule) {
   return {
     effectiveFrom: toDateOnly(schedule.effectiveFrom),
     timesPerWeek: schedule.timesPerWeek,
@@ -161,20 +225,38 @@ function serializeMonth(month) {
   };
 }
 
-function serializeMilestone(milestone) {
+export function serializeCheckIn(checkIn) {
+  if (!checkIn) return null;
+  return {
+    habitId: checkIn.habitId,
+    day: toDateOnly(checkIn.day),
+    status: checkIn.status,
+    amount: checkIn.amount === null || checkIn.amount === undefined ? null : Number(checkIn.amount),
+    createdAt: checkIn.createdAt,
+    updatedAt: checkIn.updatedAt,
+  };
+}
+
+export function serializeMilestone(milestone) {
   if (!milestone) return null;
   return {
     id: milestone.id,
+    goalId: milestone.goalId ?? null,
     title: milestone.title,
     description: milestone.description ?? null,
     dueDate: toDateOnly(milestone.dueDate),
     position: milestone.position,
     completedAt: milestone.completedAt ?? null,
+    createdAt: milestone.createdAt,
+    updatedAt: milestone.updatedAt,
   };
 }
 
-function serializeHabit(habit, { includeSchedules = false } = {}) {
-  const schedules = Array.isArray(habit.schedules) ? habit.schedules : [];
+export function serializeHabit(habit, { includeSchedules = false, day } = {}) {
+  const schedules = sortSchedulesNewestFirst(habit.schedules);
+  const currentSchedule = day
+    ? schedules.find((schedule) => toDateOnly(schedule.effectiveFrom) <= day) || null
+    : schedules[0] || null;
   const out = {
     id: habit.id,
     title: habit.title,
@@ -189,11 +271,12 @@ function serializeHabit(habit, { includeSchedules = false } = {}) {
           title: habit.goal.title,
           description: habit.goal.description ?? null,
           year: habit.goal.year,
+          isDefault: Boolean(habit.goal.isDefault),
           archivedAt: habit.goal.archivedAt ?? null,
         }
       : null,
     milestone: serializeMilestone(habit.milestone),
-    currentSchedule: schedules[0] ? serializeSchedule(schedules[0]) : null,
+    currentSchedule: currentSchedule ? serializeSchedule(currentSchedule) : null,
     months: Array.isArray(habit.months) ? habit.months.map(serializeMonth) : [],
   };
 
@@ -202,6 +285,19 @@ function serializeHabit(habit, { includeSchedules = false } = {}) {
   }
 
   return out;
+}
+
+function sortSchedulesNewestFirst(schedules) {
+  return [...(schedules || [])].sort((a, b) => {
+    const ad = toDateOnly(a.effectiveFrom);
+    const bd = toDateOnly(b.effectiveFrom);
+    return ad < bd ? 1 : ad > bd ? -1 : 0;
+  });
+}
+
+function pickScheduleForDay(schedules, day) {
+  return sortSchedulesNewestFirst(schedules)
+    .find((schedule) => toDateOnly(schedule.effectiveFrom) <= day) || null;
 }
 
 export class HabitService {
@@ -224,13 +320,15 @@ export class HabitService {
   }
 
   async listHabits(userId, { includeArchived = false } = {}) {
+    const today = await this._currentDay(userId);
     const habits = await this.habitRepo.listHabitsForUser(userId, { includeArchived });
-    return habits.map((habit) => serializeHabit(habit));
+    return habits.map((habit) => serializeHabit(habit, { day: today }));
   }
 
   async getHabit(userId, habitId) {
     const habit = await this._getOwnedHabit(userId, habitId);
-    return serializeHabit(habit, { includeSchedules: true });
+    const today = await this._currentDay(userId);
+    return serializeHabit(habit, { includeSchedules: true, day: today });
   }
 
   async createHabit(userId, input = {}) {
@@ -286,7 +384,7 @@ export class HabitService {
       schedule,
       months,
     });
-    return serializeHabit(habit, { includeSchedules: true });
+    return serializeHabit(habit, { includeSchedules: true, day: today });
   }
 
   async updateHabit(userId, habitId, changes = {}) {
@@ -306,7 +404,8 @@ export class HabitService {
     }
 
     const updated = await this.habitRepo.updateHabit(habit.id, data);
-    return serializeHabit(updated, { includeSchedules: true });
+    const today = await this._currentDay(userId);
+    return serializeHabit(updated, { includeSchedules: true, day: today });
   }
 
   async deleteHabit(userId, habitId) {
@@ -337,5 +436,298 @@ export class HabitService {
 
     const updated = await this.habitRepo.updateHabitMonth(month.id, data);
     return serializeMonth(updated);
+  }
+
+  // ── Schedule versions ────────────────────────────────────────────────────
+
+  async listSchedules(userId, habitId) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    return sortSchedulesNewestFirst(habit.schedules).map(serializeSchedule);
+  }
+
+  async getEffectiveSchedule(userId, habitId, dayInput) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    const today = await this._currentDay(userId);
+    const day = dayInput === undefined || dayInput === "" ? today : dayInput;
+    if (!isValidDateOnly(day)) {
+      throw fieldError("day", "day must be a valid date in YYYY-MM-DD format.");
+    }
+    const schedule = pickScheduleForDay(habit.schedules, day);
+    return { day, schedule: schedule ? serializeSchedule(schedule) : null };
+  }
+
+  async addScheduleVersion(userId, habitId, input = {}) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    const today = await this._currentDay(userId);
+
+    if (habit.archivedAt) {
+      throw codeError(409, "habit_archived", "Archived habits cannot be scheduled.");
+    }
+    if (habit.goal?.archivedAt) {
+      throw codeError(409, "goal_archived", "Habits under archived goals cannot be scheduled.");
+    }
+
+    const effectiveFrom = input.effectiveFrom === undefined ? today : input.effectiveFrom;
+    if (!isValidDateOnly(effectiveFrom)) {
+      throw fieldError("effectiveFrom", "effectiveFrom must be a valid date in YYYY-MM-DD format.");
+    }
+    if (effectiveFrom < today) {
+      throw codeError(422, "schedule_effective_in_past", "New schedule versions cannot start before the current diary day.");
+    }
+
+    const schedules = sortSchedulesNewestFirst(habit.schedules);
+    if (schedules.some((s) => toDateOnly(s.effectiveFrom) === effectiveFrom)) {
+      throw codeError(409, "schedule_exists", "A schedule version already exists for that effective date.");
+    }
+    if (schedules.length === 0) throw notFound("Habit schedule not found.");
+
+    const base = schedules[0];
+    const lockedUnit = schedules[schedules.length - 1].unit;
+    const values = normalizeScheduleValues(input, base, { lockedUnit });
+    const created = await this.habitRepo.createSchedule(habit.id, {
+      effectiveFrom: dateOnlyToDate(effectiveFrom),
+      ...values,
+    });
+    return serializeSchedule(created);
+  }
+
+  async updateTodaySchedule(userId, habitId, effectiveFrom, changes = {}) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    const today = await this._currentDay(userId);
+
+    if (!isValidDateOnly(effectiveFrom)) {
+      throw fieldError("effectiveFrom", "effectiveFrom must be a valid date in YYYY-MM-DD format.");
+    }
+    if (effectiveFrom < today) {
+      throw codeError(422, "schedule_effective_in_past", "Past schedule versions are read-only.");
+    }
+    if (effectiveFrom > today) {
+      throw codeError(422, "schedule_not_editable", "Only the schedule version effective today can be edited in place.");
+    }
+
+    const schedules = sortSchedulesNewestFirst(habit.schedules);
+    const existing = schedules.find((s) => toDateOnly(s.effectiveFrom) === effectiveFrom);
+    if (!existing) throw notFound("Schedule version not found.");
+
+    const allowed = ["timesPerWeek", "unit", "targetAmount", "skipsPerMonth", "paused"];
+    if (!allowed.some((key) => changes[key] !== undefined)) {
+      throw fieldError("request", "At least one schedule field must be provided.");
+    }
+
+    const lockedUnit = schedules[schedules.length - 1].unit;
+    const values = normalizeScheduleValues(changes, existing, { lockedUnit });
+    const updated = await this.habitRepo.updateSchedule(habit.id, dateOnlyToDate(effectiveFrom), values);
+    return serializeSchedule(updated);
+  }
+
+  // ── Check-ins ──────────────────────────────────────────────────────────────
+
+  async listCheckIns(userId, habitId, { from, to } = {}) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    const today = await this._currentDay(userId);
+
+    if (from !== undefined && from !== "" && !isValidDateOnly(from)) {
+      throw fieldError("from", "from must be a valid date in YYYY-MM-DD format.");
+    }
+    if (to !== undefined && to !== "" && !isValidDateOnly(to)) {
+      throw fieldError("to", "to must be a valid date in YYYY-MM-DD format.");
+    }
+    const hasFrom = from !== undefined && from !== "";
+    const hasTo = to !== undefined && to !== "";
+    const fromDay = hasFrom ? from : monthStartOf(hasTo ? to : today);
+    const toDay = hasTo ? to : lastDayOfMonth(fromDay);
+
+    if (fromDay > toDay) {
+      throw fieldError("from", "from must not be after to.");
+    }
+    if (daysBetween(fromDay, toDay) > MAX_CHECKIN_RANGE_DAYS) {
+      throw fieldError("to", `Date range must not exceed ${MAX_CHECKIN_RANGE_DAYS} days.`);
+    }
+
+    const rows = await this.habitRepo.listCheckInsForHabit(habit.id, {
+      from: dateOnlyToDate(fromDay),
+      to: dateOnlyToDate(toDay),
+    });
+
+    // Skip budget for the month of `from` (calendar/month views).
+    const budgetMonth = monthStartOf(fromDay);
+    const budgetMonthEnd = lastDayOfMonth(budgetMonth);
+    const monthRows = fromDay === budgetMonth && toDay === budgetMonthEnd
+      ? rows
+      : await this.habitRepo.listCheckInsForHabit(habit.id, {
+          from: dateOnlyToDate(budgetMonth),
+          to: dateOnlyToDate(budgetMonthEnd),
+        });
+    const schedules = sortSchedulesNewestFirst(habit.schedules);
+    const currentMonthStart = monthStartOf(today);
+    const budgetDay = budgetMonth <= currentMonthStart
+      ? (budgetMonthEnd < today ? budgetMonthEnd : today)
+      : budgetMonth;
+    const monthSchedule = pickScheduleForDay(schedules, budgetDay);
+    const skipsUsed = monthRows.filter((row) => row.status === "skipped").length;
+    const skipLimit = monthSchedule ? monthSchedule.skipsPerMonth : null;
+    const skipBudget = {
+      month: budgetMonth.slice(0, 7),
+      limit: skipLimit,
+      used: skipsUsed,
+      remaining: skipLimit === null ? null : Math.max(skipLimit - skipsUsed, 0),
+    };
+
+    return { from: fromDay, to: toDay, checkIns: rows.map(serializeCheckIn), skipBudget };
+  }
+
+  async getCheckIn(userId, habitId, day) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    if (!isValidDateOnly(day)) {
+      throw fieldError("day", "day must be a valid date in YYYY-MM-DD format.");
+    }
+    const checkIn = await this.habitRepo.findCheckIn(habit.id, dateOnlyToDate(day));
+    if (!checkIn) throw notFound("Check-in not found.");
+    return serializeCheckIn(checkIn);
+  }
+
+  async upsertCheckIn(userId, habitId, input = {}) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    const today = await this._currentDay(userId);
+
+    const day = input.day === undefined ? today : input.day;
+    if (!isValidDateOnly(day)) {
+      throw fieldError("day", "day must be a valid date in YYYY-MM-DD format.");
+    }
+    if (input.status !== "done" && input.status !== "skipped") {
+      throw fieldError("status", "status must be one of: done, skipped.");
+    }
+
+    const dayDate = dateOnlyToDate(day);
+    const existing = await this.habitRepo.findCheckIn(habit.id, dayDate);
+    if (!existing) {
+      if (habit.archivedAt) {
+        throw codeError(409, "habit_archived", "Archived habits cannot receive new check-ins.");
+      }
+      if (habit.goal?.archivedAt) {
+        throw codeError(409, "goal_archived", "Habits under archived goals cannot receive new check-ins.");
+      }
+    }
+
+    const schedules = sortSchedulesNewestFirst(habit.schedules);
+    if (schedules.length === 0) throw notFound("Habit schedule not found.");
+    const start = toDateOnly(schedules[schedules.length - 1].effectiveFrom);
+    if (day < start) {
+      throw codeError(422, "checkin_before_start", "Check-in day cannot be before the habit start date.");
+    }
+    if (day > today) {
+      throw codeError(422, "checkin_in_future", "Check-in day cannot be in the future.");
+    }
+
+    const schedule = pickScheduleForDay(schedules, day);
+    if (!schedule) {
+      throw codeError(422, "checkin_before_start", "Check-in day cannot be before the habit start date.");
+    }
+    const measurable = schedule.targetAmount !== null && schedule.targetAmount !== undefined;
+    const hasAmount = input.amount !== undefined && input.amount !== null;
+    let amount = null;
+
+    if (measurable) {
+      if (input.status === "done") {
+        if (!hasAmount) {
+          throw codeError(422, "amount_required", "A positive amount is required for a done check-in on a measurable habit.");
+        }
+        amount = normalizeCheckInAmount(input.amount);
+      } else if (hasAmount) {
+        throw codeError(422, "amount_not_allowed", "Skipped check-ins must not include an amount.");
+      }
+    } else if (hasAmount) {
+      throw codeError(422, "amount_not_allowed", "Yes/no habits must not include an amount.");
+    }
+
+    if (input.status === "skipped") {
+      const monthStart = monthStartOf(day);
+      const monthEnd = lastDayOfMonth(day);
+      const monthRows = await this.habitRepo.listCheckInsForHabit(habit.id, {
+        from: dateOnlyToDate(monthStart),
+        to: dateOnlyToDate(monthEnd),
+      });
+      const otherSkips = monthRows.filter(
+        (row) => row.status === "skipped" && toDateOnly(row.day) !== day,
+      ).length;
+      const projected = otherSkips + 1;
+      const limit = schedule.skipsPerMonth;
+      if (projected > limit) {
+        throw codeError(409, "skip_budget_exhausted", "Skip budget exhausted for this month.", {
+          limit,
+          used: projected,
+          remaining: 0,
+          month: day.slice(0, 7),
+        });
+      }
+    }
+
+    const saved = await this.habitRepo.upsertCheckIn(habit.id, dayDate, {
+      status: input.status,
+      amount,
+    });
+    return serializeCheckIn(saved);
+  }
+
+  async deleteCheckIn(userId, habitId, day) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    if (!isValidDateOnly(day)) {
+      throw fieldError("day", "day must be a valid date in YYYY-MM-DD format.");
+    }
+    const dayDate = dateOnlyToDate(day);
+    const existing = await this.habitRepo.findCheckIn(habit.id, dayDate);
+    if (!existing) throw notFound("Check-in not found.");
+    await this.habitRepo.deleteCheckIn(habit.id, dayDate);
+    return { message: "Check-in deleted." };
+  }
+
+  // ── Today ────────────────────────────────────────────────────────────────
+
+  async getToday(userId) {
+    const user = await this.authRepo.findUserById(userId);
+    if (!user) throw notFound("User not found.");
+    const today = appDay(this.now(), user.timezone);
+    const todayDate = dateOnlyToDate(today);
+    const monthStart = dateOnlyToDate(monthStartOf(today));
+    const nextMonthStart = dateOnlyToDate(addMonths(monthStartOf(today), 1));
+
+    const habits = await this.habitRepo.listHabitsForToday(userId, {
+      day: todayDate,
+      monthStart,
+      nextMonthStart,
+    });
+
+    const expected = [];
+    for (const habit of habits) {
+      const schedules = sortSchedulesNewestFirst(habit.schedules);
+      const currentSchedule = schedules[0];
+      if (!currentSchedule || currentSchedule.paused) continue;
+
+      const monthCheckIns = Array.isArray(habit.checkIns) ? habit.checkIns : [];
+      const todayCheckIn = monthCheckIns.find((row) => toDateOnly(row.day) === today) || null;
+      const skipsUsed = monthCheckIns.filter((row) => row.status === "skipped").length;
+      const limit = currentSchedule.skipsPerMonth;
+
+      const serialized = serializeHabit({ ...habit, months: [] }, { day: today });
+      delete serialized.months;
+      expected.push({
+        ...serialized,
+        currentSchedule: serializeSchedule(currentSchedule),
+        todayCheckIn: serializeCheckIn(todayCheckIn),
+        expected: true,
+        skipBudget: {
+          month: today.slice(0, 7),
+          limit,
+          used: skipsUsed,
+          remaining: Math.max(limit - skipsUsed, 0),
+        },
+      });
+    }
+
+    return {
+      diaryDay: today,
+      timezone: user.timezone,
+      habits: expected,
+    };
   }
 }

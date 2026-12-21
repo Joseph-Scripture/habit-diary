@@ -9,6 +9,12 @@ import {
   updateHabitRules,
   deleteHabitRules,
   updateHabitMonthRules,
+  listSchedulesRules,
+  addScheduleVersionRules,
+  getEffectiveScheduleRules,
+  updateTodayScheduleRules,
+  listCheckInsRules,
+  upsertCheckInRules,
 } from "../../middlewares/validate.js";
 
 export function createHabitsRouter(habitService) {
@@ -272,6 +278,292 @@ export function createHabitsRouter(habitService) {
     validate(...updateHabitMonthRules),
     ctrl.updateMonth,
   );
+
+  /**
+   * @openapi
+   * /v1/habits/{id}/schedules:
+   *   get:
+   *     tags: [Habits]
+   *     summary: List a habit's schedule versions
+   *     description: >-
+   *       Returns every schedule version of a habit owned by the signed-in user,
+   *       newest effective date first. Past versions are immutable; a change to the
+   *       routine is stored as a new version rather than an edit.
+   *     operationId: listHabitSchedules
+   *     security:
+   *       - sessionCookie: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/HabitId'
+   *     responses:
+   *       200:
+   *         description: Schedule versions, newest first.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/ScheduleListResponse'
+   *       401:
+   *         $ref: '#/components/responses/Unauthenticated'
+   *       404:
+   *         $ref: '#/components/responses/NotFound'
+   *       422:
+   *         $ref: '#/components/responses/ValidationError'
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   *   post:
+   *     tags: [Habits]
+   *     summary: Add a new schedule version
+   *     description: >-
+   *       Appends a schedule version effective on or after the user's current diary
+   *       day (`effectiveFrom` defaults to today). The unit (or the yes/no nature of
+   *       the habit) is immutable for the lifetime of the habit; any other field
+   *       defaults to the newest existing version when omitted. Archived habits and
+   *       habits under archived goals cannot be scheduled (`409 habit_archived` /
+   *       `goal_archived`). A duplicate effective date returns `409 schedule_exists`;
+   *       a past effective date returns `422 schedule_effective_in_past`; changing
+   *       the unit returns `422 unit_immutable`.
+   *     operationId: addHabitScheduleVersion
+   *     security:
+   *       - sessionCookie: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/HabitId'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             $ref: '#/components/schemas/CreateScheduleRequest'
+   *           example:
+   *             effectiveFrom: "2026-12-28"
+   *             timesPerWeek: 4
+   *             paused: false
+   *     responses:
+   *       201:
+   *         description: Schedule version created.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/ScheduleResponse'
+   *       401:
+   *         $ref: '#/components/responses/Unauthenticated'
+   *       403:
+   *         $ref: '#/components/responses/CsrfRejected'
+   *       404:
+   *         $ref: '#/components/responses/NotFound'
+   *       409:
+   *         description: Archived habit/goal or duplicate effective date.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/Error'
+   *       415:
+   *         $ref: '#/components/responses/UnsupportedMediaType'
+   *       422:
+   *         $ref: '#/components/responses/ValidationError'
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   */
+  router.get("/:id/schedules", validate(...listSchedulesRules), ctrl.listSchedules);
+  router.post("/:id/schedules", validate(...addScheduleVersionRules), ctrl.addSchedule);
+
+  /**
+   * @openapi
+   * /v1/habits/{id}/schedules/effective:
+   *   get:
+   *     tags: [Habits]
+   *     summary: Get the schedule version applicable on a day
+   *     description: >-
+   *       Returns the schedule version with the greatest `effectiveFrom` less than or
+   *       equal to `day` (default: the user's current diary day). `schedule` is null
+   *       when the day is before the habit's start date. Use this to preview future
+   *       pauses or routine changes.
+   *     operationId: getEffectiveHabitSchedule
+   *     security:
+   *       - sessionCookie: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/HabitId'
+   *       - in: query
+   *         name: day
+   *         required: false
+   *         schema:
+   *           type: string
+   *           format: date
+   *         description: Calendar day to resolve; defaults to the current diary day.
+   *     responses:
+   *       200:
+   *         description: The applicable schedule (or null before the start date).
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/EffectiveScheduleResponse'
+   *       401:
+   *         $ref: '#/components/responses/Unauthenticated'
+   *       404:
+   *         $ref: '#/components/responses/NotFound'
+   *       422:
+   *         $ref: '#/components/responses/ValidationError'
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   */
+  router.get(
+    "/:id/schedules/effective",
+    validate(...getEffectiveScheduleRules),
+    ctrl.getEffectiveSchedule,
+  );
+
+  /**
+   * @openapi
+   * /v1/habits/{id}/schedules/{effectiveFrom}:
+   *   patch:
+   *     tags: [Habits]
+   *     summary: Correct today's schedule version in place
+   *     description: >-
+   *       Corrects the schedule version whose effective date equals the user's current
+   *       diary day while that day is still current. Past versions are read-only
+   *       (`422 schedule_effective_in_past`) and future versions must be added as a new
+   *       version (`422 schedule_not_editable`). At least one of `timesPerWeek`, `unit`,
+   *       `targetAmount`, `skipsPerMonth` or `paused` is required; the unit remains
+   *       immutable (`422 unit_immutable`).
+   *     operationId: updateTodayHabitSchedule
+   *     security:
+   *       - sessionCookie: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/HabitId'
+   *       - in: path
+   *         name: effectiveFrom
+   *         required: true
+   *         schema:
+   *           type: string
+   *           format: date
+   *         description: Effective date of the version to correct; must equal the current diary day.
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             $ref: '#/components/schemas/UpdateScheduleRequest'
+   *     responses:
+   *       200:
+   *         description: Schedule version updated in place.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/ScheduleResponse'
+   *       401:
+   *         $ref: '#/components/responses/Unauthenticated'
+   *       403:
+   *         $ref: '#/components/responses/CsrfRejected'
+   *       404:
+   *         $ref: '#/components/responses/NotFound'
+   *       415:
+   *         $ref: '#/components/responses/UnsupportedMediaType'
+   *       422:
+   *         $ref: '#/components/responses/ValidationError'
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   */
+  router.patch(
+    "/:id/schedules/:effectiveFrom",
+    validate(...updateTodayScheduleRules),
+    ctrl.updateSchedule,
+  );
+
+  /**
+   * @openapi
+   * /v1/habits/{id}/check-ins:
+   *   get:
+   *     tags: [Habits]
+   *     summary: List a habit's check-ins for a date range
+   *     description: >-
+   *       Lists check-ins of a habit owned by the signed-in user between `from` and
+   *       `to` inclusive, oldest day first, together with the skip budget for the month
+   *       of `from` (used, limit and remaining skips). Defaults to the current diary
+   *       month; ranges are bounded to 366 days. Pass a month range for calendar views.
+   *     operationId: listHabitCheckIns
+   *     security:
+   *       - sessionCookie: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/HabitId'
+   *       - in: query
+   *         name: from
+   *         required: false
+   *         schema:
+   *           type: string
+   *           format: date
+   *       - in: query
+   *         name: to
+   *         required: false
+   *         schema:
+   *           type: string
+   *           format: date
+   *     responses:
+   *       200:
+   *         description: Check-ins and skip budget for the month of `from`.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/CheckInListResponse'
+   *       401:
+   *         $ref: '#/components/responses/Unauthenticated'
+   *       404:
+   *         $ref: '#/components/responses/NotFound'
+   *       422:
+   *         $ref: '#/components/responses/ValidationError'
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   *   put:
+   *     tags: [Habits]
+   *     summary: Record or update today's check-in (default day)
+   *     description: >-
+   *       Idempotent upsert keyed by (habit, day). `day` defaults to the user's current
+   *       diary day; an earlier day backfills. `createdAt` is preserved on update.
+   *       Measurable habits require a positive amount (max 2 decimals) when `done` and
+   *       no amount when `skipped`; yes/no habits require no amount. New check-ins are
+   *       rejected for archived habits or archived goals (`409 habit_archived` /
+   *       `goal_archived`), while existing check-ins remain editable. Skipped writes
+   *       beyond the monthly budget return `409 skip_budget_exhausted` with details
+   *       (`limit`, `used`, `remaining`, `month`).
+   *     operationId: upsertHabitCheckIn
+   *     security:
+   *       - sessionCookie: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/HabitId'
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             $ref: '#/components/schemas/UpsertCheckInRequest'
+   *           example:
+   *             status: done
+   *             amount: 5
+   *     responses:
+   *       200:
+   *         description: Saved check-in.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/CheckInResponse'
+   *       401:
+   *         $ref: '#/components/responses/Unauthenticated'
+   *       403:
+   *         $ref: '#/components/responses/CsrfRejected'
+   *       404:
+   *         $ref: '#/components/responses/NotFound'
+   *       409:
+   *         description: Archived habit/goal or skip budget exhausted.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/Error'
+   *       415:
+   *         $ref: '#/components/responses/UnsupportedMediaType'
+   *       422:
+   *         $ref: '#/components/responses/ValidationError'
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   */
+  router.get("/:id/check-ins", validate(...listCheckInsRules), ctrl.listCheckIns);
+  router.put("/:id/check-ins", validate(...upsertCheckInRules), ctrl.upsertCheckIn);
 
   return router;
 }

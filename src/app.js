@@ -16,6 +16,10 @@ import { AuthService } from "./services/auth.service.js";
 import { ProfileService } from "./services/profile.service.js";
 import { HabitRepository } from "./repositories/habit.repository.js";
 import { HabitService } from "./services/habit.service.js";
+import { GoalRepository } from "./repositories/goal.repository.js";
+import { GoalService } from "./services/goal.service.js";
+import { MilestoneService } from "./services/milestone.service.js";
+import { TaskService } from "./services/task.service.js";
 
 function appendVary(res, ...values) {
   const existing = res.getHeader("Vary");
@@ -30,7 +34,15 @@ function hasRequestBody(req) {
   return Boolean(req.headers["transfer-encoding"]) || Number(req.headers["content-length"] || 0) > 0;
 }
 
-export function createApp({ db, env, corsOrigins, mailer, authRepository, habitRepository }) {
+export function createApp({
+  db,
+  env,
+  corsOrigins,
+  mailer,
+  authRepository,
+  habitRepository,
+  goalRepository,
+}) {
   const app = express();
 
   app.disable("x-powered-by");
@@ -47,6 +59,10 @@ export function createApp({ db, env, corsOrigins, mailer, authRepository, habitR
   const profileService = new ProfileService(authRepo);
   const habitRepo = habitRepository || new HabitRepository(db);
   const habitService = new HabitService(habitRepo, authRepo);
+  const goalRepo = goalRepository || new GoalRepository(db);
+  const goalService = new GoalService(goalRepo, authRepo);
+  const milestoneService = new MilestoneService(goalRepo, authRepo);
+  const taskService = new TaskService(goalRepo, authRepo);
   app.locals.authService = authService; // used by authenticate middleware
 
   const limiters = createRateLimiters();
@@ -175,7 +191,19 @@ export function createApp({ db, env, corsOrigins, mailer, authRepository, habitR
    *         $ref: '#/components/responses/ServiceUnavailable'
    */
   app.get("/healthz", limiters.health, healthController.check);
-  app.use("/v1", limiters.api, createV1Router({ authService, profileService, habitService, limiters }));
+  app.use(
+    "/v1",
+    limiters.api,
+    createV1Router({
+      authService,
+      profileService,
+      habitService,
+      goalService,
+      milestoneService,
+      taskService,
+      limiters,
+    }),
+  );
 
   // 404
   app.use((req, res) => {

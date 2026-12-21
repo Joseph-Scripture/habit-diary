@@ -5,7 +5,7 @@ import { createApp } from "../src/app.js";
 import { FakeAuthRepo, createFakeMailer, testEnv, stubDb } from "./helpers/fake-auth-repo.js";
 import { FakeHabitRepo } from "./helpers/fake-habit-repo.js";
 import { appDay } from "../src/lib/diary-day.js";
-import { addMonths, monthStartOf } from "../src/lib/date-only.js";
+import { addDays, addMonths, monthStartOf } from "../src/lib/date-only.js";
 
 const PASSWORD = "Correct-Horse-9";
 
@@ -21,6 +21,7 @@ async function start(overrides = {}) {
     mailer,
     authRepository: repo,
     habitRepository: habitRepo,
+    goalRepository: overrides.goalRepository || habitRepo,
   });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -789,7 +790,16 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
   const spec = specRes.data;
   assert.equal(spec.openapi, "3.0.3");
   assert.equal(spec.info.title, "Habit Diary API");
-  assert.deepEqual(spec.tags.map((tag) => tag.name), ["Health", "Auth", "Profile", "Habits"]);
+  assert.deepEqual(spec.tags.map((tag) => tag.name), [
+    "Health",
+    "Auth",
+    "Profile",
+    "Habits",
+    "Today",
+    "Goals",
+    "Milestones",
+    "Tasks",
+  ]);
 
   const expected = {
     "get /healthz": "Check API and database health",
@@ -808,6 +818,32 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "patch /v1/habits/{id}": "Update, archive or unarchive a habit",
     "delete /v1/habits/{id}": "Delete a habit and its history",
     "patch /v1/habits/{habitId}/months/{monthId}": "Update or complete a monthly plan entry",
+    "get /v1/habits/{id}/schedules": "List a habit's schedule versions",
+    "post /v1/habits/{id}/schedules": "Add a new schedule version",
+    "get /v1/habits/{id}/schedules/effective": "Get the schedule version applicable on a day",
+    "patch /v1/habits/{id}/schedules/{effectiveFrom}": "Correct today's schedule version in place",
+    "get /v1/habits/{id}/check-ins": "List a habit's check-ins for a date range",
+    "put /v1/habits/{id}/check-ins": "Record or update today's check-in (default day)",
+    "get /v1/check-ins/{habitId}/{day}": "Get one check-in by habit and day",
+    "put /v1/check-ins/{habitId}/{day}": "Record or update a check-in for a day",
+    "delete /v1/check-ins/{habitId}/{day}": "Clear a check-in",
+    "get /v1/today": "Get the Today view for the current diary day",
+    "get /v1/goals": "List the signed-in user's goals",
+    "post /v1/goals": "Create a goal",
+    "get /v1/goals/{id}": "Get a goal with milestones, habits, tasks and progress",
+    "patch /v1/goals/{id}": "Update or archive/unarchive a goal",
+    "delete /v1/goals/{id}": "Delete a goal and all of its children",
+    "get /v1/goals/{goalId}/milestones": "List a goal's milestones",
+    "post /v1/goals/{goalId}/milestones": "Create a milestone in a goal",
+    "put /v1/goals/{goalId}/milestones/order": "Atomically reorder a goal's milestones",
+    "get /v1/milestones/{id}": "Get a milestone",
+    "patch /v1/milestones/{id}": "Update, complete or uncomplete a milestone",
+    "delete /v1/milestones/{id}": "Delete a milestone and unlink its children",
+    "get /v1/goals/{goalId}/tasks": "List and filter a goal's tasks",
+    "post /v1/goals/{goalId}/tasks": "Create a task in a goal",
+    "get /v1/tasks/{id}": "Get a task",
+    "patch /v1/tasks/{id}": "Update, complete, uncomplete or re-link a task",
+    "delete /v1/tasks/{id}": "Delete a task",
   };
 
   const documented = {};
@@ -839,8 +875,34 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     ["/v1/habits/{id}", "patch"],
     ["/v1/habits/{id}", "delete"],
     ["/v1/habits/{habitId}/months/{monthId}", "patch"],
+    ["/v1/habits/{id}/schedules", "get"],
+    ["/v1/habits/{id}/schedules", "post"],
+    ["/v1/habits/{id}/schedules/effective", "get"],
+    ["/v1/habits/{id}/schedules/{effectiveFrom}", "patch"],
+    ["/v1/habits/{id}/check-ins", "get"],
+    ["/v1/habits/{id}/check-ins", "put"],
+    ["/v1/check-ins/{habitId}/{day}", "get"],
+    ["/v1/check-ins/{habitId}/{day}", "put"],
+    ["/v1/check-ins/{habitId}/{day}", "delete"],
+    ["/v1/today", "get"],
+    ["/v1/goals", "get"],
+    ["/v1/goals", "post"],
+    ["/v1/goals/{id}", "get"],
+    ["/v1/goals/{id}", "patch"],
+    ["/v1/goals/{id}", "delete"],
+    ["/v1/goals/{goalId}/milestones", "get"],
+    ["/v1/goals/{goalId}/milestones", "post"],
+    ["/v1/goals/{goalId}/milestones/order", "put"],
+    ["/v1/goals/{goalId}/tasks", "get"],
+    ["/v1/goals/{goalId}/tasks", "post"],
+    ["/v1/milestones/{id}", "get"],
+    ["/v1/milestones/{id}", "patch"],
+    ["/v1/milestones/{id}", "delete"],
+    ["/v1/tasks/{id}", "get"],
+    ["/v1/tasks/{id}", "patch"],
+    ["/v1/tasks/{id}", "delete"],
   ]) {
-    assert.deepEqual(spec.paths[path][method].security, [{ sessionCookie: [] }]);
+    assert.deepEqual(spec.paths[path][method].security, [{ sessionCookie: [] }], `${method} ${path}`);
   }
   const createHabitSchema = spec.components.schemas.CreateHabitRequest;
   assert.equal(createHabitSchema.required.includes("months"), true);
@@ -852,6 +914,32 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
   assert.ok(spec.components.schemas.HabitMonth.properties.description);
   assert.equal(spec.components.schemas.UpdateHabitMonthRequest.minProperties, 1);
   assert.equal(spec.components.securitySchemes.sessionCookie.in, "cookie");
+  for (const name of [
+    "Goal",
+    "GoalDetail",
+    "GoalResponse",
+    "GoalListResponse",
+    "Milestone",
+    "MilestoneResponse",
+    "MilestoneListResponse",
+    "Task",
+    "TaskResponse",
+    "TaskListResponse",
+    "TodayResponse",
+    "CheckInResponse",
+    "ScheduleResponse",
+  ]) {
+    assert.ok(spec.components.schemas[name], `missing schema ${name}`);
+  }
+  assert.equal(spec.components.schemas.UpdateGoalRequest.minProperties, 1);
+  assert.equal(spec.components.schemas.UpdateMilestoneRequest.minProperties, 1);
+  assert.equal(spec.components.schemas.UpdateTaskRequest.minProperties, 1);
+  assert.ok(spec.components.parameters.GoalId);
+  assert.ok(spec.components.parameters.GoalPathId);
+  assert.ok(spec.components.parameters.MilestoneId);
+  assert.ok(spec.components.parameters.TaskId);
+  assert.ok(spec.components.parameters.Limit);
+  assert.ok(spec.components.parameters.Cursor);
 
   // Profile update documents at least one optional field.
   const updateProfile = spec.components.schemas.UpdateProfileRequest;
@@ -905,4 +993,908 @@ test("failed logins are rate limited per IP + email with 429 and Retry-After", a
   assert.equal(last.res.status, 429);
   assert.equal(last.data.error.code, "rate_limited");
   assert.ok(Number(last.res.headers.get("retry-after")) >= 1);
+});
+
+test("daily tracking API: schedules, check-ins and Today with validation and ownership", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  // Authentication is required.
+  for (const [path, method] of [
+    ["/v1/today", "GET"],
+    ["/v1/habits/1/schedules", "GET"],
+    ["/v1/habits/1/schedules/effective", "GET"],
+    ["/v1/habits/1/check-ins", "GET"],
+  ]) {
+    assert.equal((await request(app.base, path, { method })).res.status, 401, `${method} ${path}`);
+  }
+  assert.equal((await request(app.base, "/v1/habits/1/check-ins", { method: "PUT", body: { status: "done" } })).res.status, 401);
+  assert.equal((await request(app.base, "/v1/check-ins/1/2026-12-21", { method: "PUT", body: { status: "done" } })).res.status, 401);
+
+  await request(app.base, "/v1/auth/register", { body: { email: "alice@example.com", password: PASSWORD } });
+  await request(app.base, "/v1/auth/register", { body: { email: "bob@example.com", password: PASSWORD } });
+  const aliceCookie = await loginAs(app.base, "alice@example.com");
+  const bobCookie = await loginAs(app.base, "bob@example.com");
+
+  const today = appDay(new Date(), "Africa/Douala");
+  const startDay = addDays(today, -10);
+  const future = addDays(today, 3);
+  const authHeaders = { origin: ORIGIN };
+
+  const created = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: {
+      title: "Run",
+      schedule: { effectiveFrom: startDay, timesPerWeek: 3, unit: "km", targetAmount: 5, skipsPerMonth: 2 },
+      months: [{ description: "Build up" }],
+    },
+  });
+  assert.equal(created.res.status, 201);
+  const habit = created.data.habit;
+
+  // List versions and effective schedule lookup.
+  const versions = await request(app.base, `/v1/habits/${habit.id}/schedules`, { method: "GET", cookie: aliceCookie });
+  assert.equal(versions.res.status, 200);
+  assert.deepEqual(versions.data.schedules.map((s) => s.effectiveFrom), [startDay]);
+  const effDefault = await request(app.base, `/v1/habits/${habit.id}/schedules/effective`, { method: "GET", cookie: aliceCookie });
+  assert.equal(effDefault.res.status, 200);
+  assert.equal(effDefault.data.day, today);
+  assert.equal(effDefault.data.schedule.effectiveFrom, startDay);
+  const effBefore = await request(app.base, `/v1/habits/${habit.id}/schedules/effective?day=${addDays(startDay, -1)}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(effBefore.res.status, 200);
+  assert.equal(effBefore.data.schedule, null);
+
+  // Add a new future version.
+  const added = await request(app.base, `/v1/habits/${habit.id}/schedules`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { effectiveFrom: future, timesPerWeek: 4, targetAmount: 8 },
+  });
+  assert.equal(added.res.status, 201);
+  assert.equal(added.data.schedule.effectiveFrom, future);
+  assert.equal(added.data.schedule.unit, "km");
+  assert.equal(added.data.schedule.targetAmount, 8);
+
+  const duplicate = await request(app.base, `/v1/habits/${habit.id}/schedules`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { effectiveFrom: future },
+  });
+  assert.equal(duplicate.res.status, 409);
+  assert.equal(duplicate.data.error.code, "schedule_exists");
+
+  const pastVersion = await request(app.base, `/v1/habits/${habit.id}/schedules`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { effectiveFrom: addDays(today, -5) },
+  });
+  assert.equal(pastVersion.res.status, 422);
+  assert.equal(pastVersion.data.error.code, "schedule_effective_in_past");
+
+  const unitChange = await request(app.base, `/v1/habits/${habit.id}/schedules`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { effectiveFrom: addDays(today, 5), unit: "pages", targetAmount: 10 },
+  });
+  assert.equal(unitChange.res.status, 422);
+  assert.equal(unitChange.data.error.code, "unit_immutable");
+
+  const effFuture = await request(app.base, `/v1/habits/${habit.id}/schedules/effective?day=${future}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(effFuture.data.schedule.effectiveFrom, future);
+  assert.equal(effFuture.data.schedule.timesPerWeek, 4);
+
+  // Correct today's version in place; future version is not editable in place.
+  const corrected = await request(app.base, `/v1/habits/${habit.id}/schedules/${startDay}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { timesPerWeek: 5 },
+  });
+  assert.equal(corrected.res.status, 422);
+  assert.equal(corrected.data.error.code, "schedule_effective_in_past");
+
+  const todayVersion = await request(app.base, `/v1/habits/${habit.id}/schedules`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { effectiveFrom: today, paused: false, timesPerWeek: 3 },
+  });
+  assert.equal(todayVersion.res.status, 201);
+  const correctedToday = await request(app.base, `/v1/habits/${habit.id}/schedules/${today}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { timesPerWeek: 5, paused: false },
+  });
+  assert.equal(correctedToday.res.status, 200);
+  assert.equal(correctedToday.data.schedule.effectiveFrom, today);
+  assert.equal(correctedToday.data.schedule.timesPerWeek, 5);
+  assert.equal(correctedToday.data.schedule.unit, "km");
+
+  const futureEdit = await request(app.base, `/v1/habits/${habit.id}/schedules/${future}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { timesPerWeek: 2 },
+  });
+  assert.equal(futureEdit.res.status, 422);
+  assert.equal(futureEdit.data.error.code, "schedule_not_editable");
+
+  const invalidSchedule = await request(app.base, `/v1/habits/${habit.id}/schedules`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { effectiveFrom: "2026-02-30" },
+  });
+  assert.equal(invalidSchedule.res.status, 422);
+  assert.equal(invalidSchedule.data.error.code, "validation_error");
+  assert.ok(invalidSchedule.data.error.details.fieldErrors.effectiveFrom);
+
+  // Check-in upsert (default day), path form, backfill, get, list and delete.
+  const putDefault = await request(app.base, `/v1/habits/${habit.id}/check-ins`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { status: "done", amount: 5 },
+  });
+  assert.equal(putDefault.res.status, 200);
+  assert.equal(putDefault.data.checkIn.day, today);
+  assert.equal(putDefault.data.checkIn.amount, 5);
+  const createdAt = putDefault.data.checkIn.createdAt;
+
+  const putAgain = await request(app.base, `/v1/check-ins/${habit.id}/${today}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { status: "done", amount: 6.5 },
+  });
+  assert.equal(putAgain.res.status, 200);
+  assert.equal(putAgain.data.checkIn.createdAt, createdAt);
+  assert.equal(putAgain.data.checkIn.amount, 6.5);
+
+  const backfillDay = addDays(today, -5);
+  const backfill = await request(app.base, `/v1/check-ins/${habit.id}/${backfillDay}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { status: "skipped" },
+  });
+  assert.equal(backfill.res.status, 200);
+  assert.equal(backfill.data.checkIn.status, "skipped");
+  assert.equal(backfill.data.checkIn.amount, null);
+
+  const listCheckIns = await request(app.base, `/v1/habits/${habit.id}/check-ins?from=${monthStartOf(startDay)}&to=${today}`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.equal(listCheckIns.res.status, 200);
+  assert.deepEqual(listCheckIns.data.checkIns.map((c) => c.day), [backfillDay, today]);
+  assert.ok(listCheckIns.data.skipBudget);
+
+  const fetched = await request(app.base, `/v1/check-ins/${habit.id}/${today}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(fetched.res.status, 200);
+  assert.equal(fetched.data.checkIn.amount, 6.5);
+
+  const todayView = await request(app.base, "/v1/today", { method: "GET", cookie: aliceCookie });
+  assert.equal(todayView.res.status, 200);
+  assert.equal(todayView.data.diaryDay, today);
+  assert.equal(todayView.data.timezone, "Africa/Douala");
+  assert.equal(todayView.data.habits.length, 1);
+  assert.equal(todayView.data.habits[0].currentSchedule.timesPerWeek, 5);
+  assert.equal(todayView.data.habits[0].todayCheckIn.status, "done");
+  assert.equal(todayView.data.habits[0].todayCheckIn.amount, 6.5);
+  assert.equal(todayView.data.habits[0].expected, true);
+  assert.deepEqual(todayView.data.habits[0].skipBudget, {
+    month: today.slice(0, 7),
+    limit: 2,
+    used: listCheckIns.data.skipBudget.used,
+    remaining: listCheckIns.data.skipBudget.remaining,
+  });
+
+  // Check-in validation errors use stable codes.
+  const cases = [
+    [{ day: addDays(today, 1), status: "done", amount: 1 }, 422, "checkin_in_future"],
+    [{ day: addDays(startDay, -1), status: "done", amount: 1 }, 422, "checkin_before_start"],
+    [{ day: addDays(today, -1), status: "done" }, 422, "amount_required"],
+    [{ day: addDays(today, -1), status: "done", amount: 1.234 }, 422, "invalid_amount"],
+    [{ day: addDays(today, -1), status: "skipped", amount: 1 }, 422, "amount_not_allowed"],
+  ];
+  for (const [body, status, code] of cases) {
+    const res = await request(app.base, `/v1/check-ins/${habit.id}/${body.day}`, {
+      method: "PUT",
+      cookie: aliceCookie,
+      headers: authHeaders,
+      body: { status: body.status, ...(body.amount !== undefined ? { amount: body.amount } : {}) },
+    });
+    assert.equal(res.res.status, status, JSON.stringify(body));
+    assert.equal(res.data.error.code, code, JSON.stringify(body));
+  }
+  const badStatus = await request(app.base, `/v1/habits/${habit.id}/check-ins`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { status: "maybe" },
+  });
+  assert.equal(badStatus.res.status, 422);
+  assert.equal(badStatus.data.error.code, "validation_error");
+  assert.ok(badStatus.data.error.details.fieldErrors.status);
+
+  // Archived habits reject new check-ins but existing ones remain editable and hidden from Today.
+  await request(app.base, `/v1/habits/${habit.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { archived: true },
+  });
+  const newAfterArchive = await request(app.base, `/v1/check-ins/${habit.id}/${addDays(today, -1)}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { status: "done", amount: 1 },
+  });
+  assert.equal(newAfterArchive.res.status, 409);
+  assert.equal(newAfterArchive.data.error.code, "habit_archived");
+  const editAfterArchive = await request(app.base, `/v1/check-ins/${habit.id}/${today}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { status: "skipped" },
+  });
+  assert.equal(editAfterArchive.res.status, 200);
+  assert.equal(editAfterArchive.data.checkIn.status, "skipped");
+  const todayAfterArchive = await request(app.base, "/v1/today", { method: "GET", cookie: aliceCookie });
+  assert.deepEqual(todayAfterArchive.data.habits, []);
+
+  // Cross-account access returns 404.
+  for (const [path, method, body] of [
+    [`/v1/habits/${habit.id}/schedules`, "GET"],
+    [`/v1/habits/${habit.id}/schedules/effective`, "GET"],
+    [`/v1/habits/${habit.id}/check-ins`, "GET"],
+    [`/v1/check-ins/${habit.id}/${today}`, "GET"],
+    [`/v1/check-ins/${habit.id}/${today}`, "PUT", { status: "done", amount: 1 }],
+    [`/v1/check-ins/${habit.id}/${today}`, "DELETE"],
+  ]) {
+    const res = await request(app.base, path, {
+      method,
+      cookie: bobCookie,
+      ...(method !== "GET" ? { headers: authHeaders } : {}),
+      ...(body ? { body } : {}),
+    });
+    assert.equal(res.res.status, 404, `${method} ${path}`);
+  }
+  assert.deepEqual((await request(app.base, "/v1/today", { method: "GET", cookie: bobCookie })).data.habits, []);
+
+  // Delete a check-in and confirm 404 afterwards.
+  const removed = await request(app.base, `/v1/check-ins/${habit.id}/${backfillDay}`, {
+    method: "DELETE",
+    cookie: aliceCookie,
+    headers: authHeaders,
+  });
+  assert.equal(removed.res.status, 200);
+  assert.equal(removed.data.message, "Check-in deleted.");
+  assert.equal((await request(app.base, `/v1/check-ins/${habit.id}/${backfillDay}`, { method: "GET", cookie: aliceCookie })).res.status, 404);
+});
+
+test("goals, milestones and tasks API: CRUD, filters, unlink, ownership and CSRF", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  // Authentication is required on all planning routes.
+  for (const [path, method] of [
+    ["/v1/goals", "GET"],
+    ["/v1/goals", "POST"],
+    ["/v1/goals/1", "GET"],
+    ["/v1/goals/1", "PATCH"],
+    ["/v1/goals/1", "DELETE"],
+    ["/v1/goals/1/milestones", "GET"],
+    ["/v1/goals/1/milestones", "POST"],
+    ["/v1/goals/1/milestones/order", "PUT"],
+    ["/v1/milestones/1", "GET"],
+    ["/v1/milestones/1", "PATCH"],
+    ["/v1/milestones/1", "DELETE"],
+    ["/v1/goals/1/tasks", "GET"],
+    ["/v1/goals/1/tasks", "POST"],
+    ["/v1/tasks/1", "GET"],
+    ["/v1/tasks/1", "PATCH"],
+    ["/v1/tasks/1", "DELETE"],
+  ]) {
+    assert.equal((await request(app.base, path, { method })).res.status, 401, `${method} ${path}`);
+  }
+
+  await request(app.base, "/v1/auth/register", { body: { email: "alice@example.com", password: PASSWORD } });
+  await request(app.base, "/v1/auth/register", { body: { email: "bob@example.com", password: PASSWORD } });
+  const aliceCookie = await loginAs(app.base, "alice@example.com");
+  const bobCookie = await loginAs(app.base, "bob@example.com");
+  const authHeaders = { origin: ORIGIN };
+  const today = appDay(new Date(), "Africa/Douala");
+  const year = Number(today.slice(0, 4));
+
+  // CSRF guard applies to the new write endpoints too.
+  const csrf = await request(app.base, "/v1/goals", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: { origin: "https://evil.example" },
+    body: { title: "CSRF" },
+  });
+  assert.equal(csrf.res.status, 403);
+  assert.equal(csrf.data.error.code, "csrf_failed");
+
+  // Create goals, with validation errors.
+  const invalidTitle = await request(app.base, "/v1/goals", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "   " },
+  });
+  assert.equal(invalidTitle.res.status, 422);
+  assert.equal(invalidTitle.data.error.code, "validation_error");
+  assert.ok(invalidTitle.data.error.details.fieldErrors.title);
+  const invalidYear = await request(app.base, "/v1/goals", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Old goal", year: 2025 },
+  });
+  assert.equal(invalidYear.res.status, 422);
+  assert.ok(invalidYear.data.error.details.fieldErrors.year);
+
+  const createdA = await request(app.base, "/v1/goals", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "  Read more  ", description: "  One book a month  ", year: 2026 },
+  });
+  assert.equal(createdA.res.status, 201);
+  const goalA = createdA.data.goal;
+  assert.equal(goalA.title, "Read more");
+  assert.equal(goalA.description, "One book a month");
+  assert.equal(goalA.year, 2026);
+  assert.equal(goalA.isDefault, false);
+  assert.deepEqual(goalA.counts, { milestones: 0, habits: 0, tasks: 0, checkIns: 0, schedules: 0 });
+
+  const createdB = await request(app.base, "/v1/goals", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Run", year: 2027 },
+  });
+  assert.equal(createdB.res.status, 201);
+  const goalB = createdB.data.goal;
+  assert.equal(goalB.description, null);
+  assert.equal(goalB.year, 2027);
+
+  // A habit without goalId goes to the hidden default goal, which is not a Goal API resource.
+  const hiddenHabitRes = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Default habit", months: [{ description: "Plan" }] },
+  });
+  assert.equal(hiddenHabitRes.res.status, 201);
+  const hiddenHabit = hiddenHabitRes.data.habit;
+  assert.equal(hiddenHabit.goal.isDefault, true);
+  assert.equal(
+    (await request(app.base, `/v1/goals/${hiddenHabit.goalId}`, { method: "GET", cookie: aliceCookie })).res.status,
+    404,
+  );
+
+  // Create a habit and check-in under goal A, so counts and detail are populated.
+  const habitRes = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Read nightly", goalId: goalA.id, months: [{ description: "Read 20 pages" }] },
+  });
+  assert.equal(habitRes.res.status, 201);
+  const habit = habitRes.data.habit;
+  assert.equal(habit.goalId, goalA.id);
+  const checkInRes = await request(app.base, `/v1/habits/${habit.id}/check-ins`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { status: "done" },
+  });
+  assert.equal(checkInRes.res.status, 200);
+
+  // List with pagination, year filter and hidden default excluded.
+  const page1 = await request(app.base, "/v1/goals?limit=1", { method: "GET", cookie: aliceCookie });
+  assert.equal(page1.res.status, 200);
+  assert.deepEqual(page1.data.items.map((g) => g.id), [goalB.id]);
+  assert.ok(page1.data.nextCursor);
+  const page2 = await request(app.base, `/v1/goals?limit=1&cursor=${page1.data.nextCursor}`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.equal(page2.res.status, 200);
+  assert.deepEqual(page2.data.items.map((g) => g.id), [goalA.id]);
+  assert.equal(page2.data.nextCursor, null);
+  assert.equal(page2.data.items[0].counts.habits, 1);
+  assert.equal(page2.data.items[0].counts.schedules, 1);
+  assert.equal(page2.data.items[0].counts.checkIns, 1);
+  const filtered = await request(app.base, "/v1/goals?year=2027", { method: "GET", cookie: aliceCookie });
+  assert.deepEqual(filtered.data.items.map((g) => g.id), [goalB.id]);
+  const badYearQuery = await request(app.base, "/v1/goals?year=20", { method: "GET", cookie: aliceCookie });
+  assert.equal(badYearQuery.res.status, 422);
+  assert.ok(badYearQuery.data.error.details.fieldErrors.year);
+  const badLimit = await request(app.base, "/v1/goals?limit=101", { method: "GET", cookie: aliceCookie });
+  assert.equal(badLimit.res.status, 422);
+  assert.ok(badLimit.data.error.details.fieldErrors.limit);
+  const badCursor = await request(app.base, "/v1/goals?cursor=nope", { method: "GET", cookie: aliceCookie });
+  assert.equal(badCursor.res.status, 422);
+  assert.ok(badCursor.data.error.details.fieldErrors.cursor);
+
+  // Goal detail, update, archive/unarchive.
+  const detailA = await request(app.base, `/v1/goals/${goalA.id}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(detailA.res.status, 200);
+  assert.equal(detailA.data.goal.id, goalA.id);
+  assert.equal(detailA.data.goal.habits.length, 1);
+  assert.equal(detailA.data.goal.habits[0].currentSchedule.timesPerWeek, 7);
+  assert.equal(detailA.data.goal.counts.checkIns, 1);
+  assert.deepEqual(detailA.data.goal.milestones, []);
+  assert.deepEqual(detailA.data.goal.tasks, []);
+
+  const patchedA = await request(app.base, `/v1/goals/${goalA.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: " Read even more ", description: null },
+  });
+  assert.equal(patchedA.res.status, 200);
+  assert.equal(patchedA.data.goal.title, "Read even more");
+  assert.equal(patchedA.data.goal.description, null);
+  const emptyGoalPatch = await request(app.base, `/v1/goals/${goalA.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: {},
+  });
+  assert.equal(emptyGoalPatch.res.status, 422);
+  assert.ok(emptyGoalPatch.data.error.details.fieldErrors.request);
+
+  const archivedA = await request(app.base, `/v1/goals/${goalA.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { archived: true },
+  });
+  assert.equal(archivedA.res.status, 200);
+  assert.ok(archivedA.data.goal.archivedAt);
+  const activeAfterArchive = await request(app.base, "/v1/goals", { method: "GET", cookie: aliceCookie });
+  assert.deepEqual(activeAfterArchive.data.items.map((g) => g.id), [goalB.id]);
+  const archivedList = await request(app.base, "/v1/goals?archived=true", { method: "GET", cookie: aliceCookie });
+  assert.deepEqual(archivedList.data.items.map((g) => g.id), [goalA.id]);
+  const unarchivedA = await request(app.base, `/v1/goals/${goalA.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { archived: false },
+  });
+  assert.equal(unarchivedA.data.goal.archivedAt, null);
+  assert.equal((await request(app.base, "/v1/goals", { method: "GET", cookie: aliceCookie })).data.items.length, 2);
+
+  // Milestones under goal A.
+  const m1Res = await request(app.base, `/v1/goals/${goalA.id}/milestones`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "  First  ", description: "  Read one  ", dueDate: "2027-01-15" },
+  });
+  assert.equal(m1Res.res.status, 201);
+  const m1 = m1Res.data.milestone;
+  assert.equal(m1.title, "First");
+  assert.equal(m1.description, "Read one");
+  assert.equal(m1.dueDate, "2027-01-15");
+  assert.equal(m1.position, 0);
+  const m2Res = await request(app.base, `/v1/goals/${goalA.id}/milestones`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Second" },
+  });
+  assert.equal(m2Res.data.milestone.position, 1);
+  const m2 = m2Res.data.milestone;
+  const m3Res = await request(app.base, `/v1/goals/${goalA.id}/milestones`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Third", position: 5 },
+  });
+  assert.equal(m3Res.data.milestone.position, 5);
+  const m3 = m3Res.data.milestone;
+
+  const badMilestone = await request(app.base, `/v1/goals/${goalA.id}/milestones`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Bad", dueDate: "2027-02-30" },
+  });
+  assert.equal(badMilestone.res.status, 422);
+  assert.ok(badMilestone.data.error.details.fieldErrors.dueDate);
+
+  let milestoneList = await request(app.base, `/v1/goals/${goalA.id}/milestones`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.equal(milestoneList.res.status, 200);
+  assert.deepEqual(milestoneList.data.milestones.map((m) => m.id), [m1.id, m2.id, m3.id]);
+  const gotM1 = await request(app.base, `/v1/milestones/${m1.id}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(gotM1.res.status, 200);
+  assert.equal(gotM1.data.milestone.title, "First");
+
+  const completedM1 = await request(app.base, `/v1/milestones/${m1.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "First edited", completed: true },
+  });
+  assert.equal(completedM1.res.status, 200);
+  assert.equal(completedM1.data.milestone.title, "First edited");
+  assert.ok(completedM1.data.milestone.completedAt);
+  const completedAgain = await request(app.base, `/v1/milestones/${m1.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { completed: true },
+  });
+  assert.equal(completedAgain.data.milestone.completedAt, completedM1.data.milestone.completedAt);
+  const clearedM1 = await request(app.base, `/v1/milestones/${m1.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { completed: false, description: null, dueDate: null },
+  });
+  assert.equal(clearedM1.data.milestone.completedAt, null);
+  assert.equal(clearedM1.data.milestone.description, null);
+  assert.equal(clearedM1.data.milestone.dueDate, null);
+  const emptyMilestonePatch = await request(app.base, `/v1/milestones/${m1.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: {},
+  });
+  assert.equal(emptyMilestonePatch.res.status, 422);
+  assert.ok(emptyMilestonePatch.data.error.details.fieldErrors.request);
+
+  const reorderRes = await request(app.base, `/v1/goals/${goalA.id}/milestones/order`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { milestoneIds: [m3.id, m1.id, m2.id] },
+  });
+  assert.equal(reorderRes.res.status, 200);
+  assert.deepEqual(reorderRes.data.milestones.map((m) => m.id), [m3.id, m1.id, m2.id]);
+  assert.deepEqual(reorderRes.data.milestones.map((m) => m.position), [0, 1, 2]);
+  const badReorder = await request(app.base, `/v1/goals/${goalA.id}/milestones/order`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { milestoneIds: [m3.id, m1.id] },
+  });
+  assert.equal(badReorder.res.status, 422);
+  assert.ok(badReorder.data.error.details.fieldErrors.milestoneIds);
+
+  // Other-goal milestone (for cross-goal validation and delete cascade).
+  const mOtherRes = await request(app.base, `/v1/goals/${goalB.id}/milestones`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Other goal milestone" },
+  });
+  assert.equal(mOtherRes.res.status, 201);
+  const mOther = mOtherRes.data.milestone;
+
+  // Attach a habit and a task to m1, then delete m1 and verify unlink.
+  const linkedHabitRes = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Linked habit", goalId: goalA.id, milestoneId: m1.id, months: [{ description: "Linked" }] },
+  });
+  assert.equal(linkedHabitRes.res.status, 201);
+  const linkedHabit = linkedHabitRes.data.habit;
+  assert.equal(linkedHabit.milestoneId, m1.id);
+
+  // Tasks under goal A.
+  const todayDate = today;
+  const overdueDay = addDays(todayDate, -2);
+  const upcomingDay = addDays(todayDate, 2);
+
+  const tOverdueRes = await request(app.base, `/v1/goals/${goalA.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "  Overdue  ", dueDate: overdueDay, milestoneId: m1.id },
+  });
+  assert.equal(tOverdueRes.res.status, 201);
+  const tOverdue = tOverdueRes.data.task;
+  assert.equal(tOverdue.title, "Overdue");
+  assert.equal(tOverdue.dueDate, overdueDay);
+  assert.equal(tOverdue.milestoneId, m1.id);
+  assert.equal(tOverdue.completedAt, null);
+
+  const tTodayRes = await request(app.base, `/v1/goals/${goalA.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Today task", dueDate: todayDate },
+  });
+  const tToday = tTodayRes.data.task;
+  const tUpcomingRes = await request(app.base, `/v1/goals/${goalA.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Upcoming task", dueDate: upcomingDay },
+  });
+  const tUpcoming = tUpcomingRes.data.task;
+  const tLinkedRes = await request(app.base, `/v1/goals/${goalA.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Linked task", dueDate: addDays(todayDate, 3), milestoneId: m1.id },
+  });
+  const tLinked = tLinkedRes.data.task;
+  const tNoneRes = await request(app.base, `/v1/goals/${goalA.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "No date task" },
+  });
+  const tNone = tNoneRes.data.task;
+  assert.equal(tNone.dueDate, null);
+  assert.equal(tNone.milestoneId, null);
+
+  // Cross-goal and validation errors.
+  const crossGoalCreate = await request(app.base, `/v1/goals/${goalA.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Cross goal", milestoneId: mOther.id },
+  });
+  assert.equal(crossGoalCreate.res.status, 422);
+  assert.ok(crossGoalCreate.data.error.details.fieldErrors.milestoneId);
+  const crossGoalPatch = await request(app.base, `/v1/tasks/${tNone.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { milestoneId: mOther.id },
+  });
+  assert.equal(crossGoalPatch.res.status, 422);
+  assert.ok(crossGoalPatch.data.error.details.fieldErrors.milestoneId);
+  const badTask = await request(app.base, `/v1/goals/${goalA.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "", dueDate: "2027-02-30" },
+  });
+  assert.equal(badTask.res.status, 422);
+  assert.ok(badTask.data.error.details.fieldErrors.title);
+  assert.ok(badTask.data.error.details.fieldErrors.dueDate);
+
+  // Default ordering: open before completed, due ascending with null last.
+  const initialTasks = await request(app.base, `/v1/goals/${goalA.id}/tasks`, { method: "GET", cookie: aliceCookie });
+  assert.equal(initialTasks.res.status, 200);
+  assert.deepEqual(
+    initialTasks.data.items.map((task) => task.id),
+    [tOverdue.id, tToday.id, tUpcoming.id, tLinked.id, tNone.id],
+  );
+  assert.equal(initialTasks.data.nextCursor, null);
+
+  // Complete tToday and verify status/order changes.
+  const completedToday = await request(app.base, `/v1/tasks/${tToday.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { completed: true },
+  });
+  assert.equal(completedToday.res.status, 200);
+  assert.ok(completedToday.data.task.completedAt);
+  const completedAgainToday = await request(app.base, `/v1/tasks/${tToday.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { completed: true },
+  });
+  assert.equal(completedAgainToday.data.task.completedAt, completedToday.data.task.completedAt);
+
+  const afterComplete = await request(app.base, `/v1/goals/${goalA.id}/tasks`, { method: "GET", cookie: aliceCookie });
+  assert.deepEqual(
+    afterComplete.data.items.map((task) => task.id),
+    [tOverdue.id, tUpcoming.id, tLinked.id, tNone.id, tToday.id],
+  );
+
+  // Filters.
+  const openTasks = await request(app.base, `/v1/goals/${goalA.id}/tasks?status=open`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(openTasks.data.items.map((task) => task.id), [tOverdue.id, tUpcoming.id, tLinked.id, tNone.id]);
+  const completedTasks = await request(app.base, `/v1/goals/${goalA.id}/tasks?status=completed`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(completedTasks.data.items.map((task) => task.id), [tToday.id]);
+  const overdueTasks = await request(app.base, `/v1/goals/${goalA.id}/tasks?due=overdue`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(overdueTasks.data.items.map((task) => task.id), [tOverdue.id]);
+  const dueTodayTasks = await request(app.base, `/v1/goals/${goalA.id}/tasks?due=due_today`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(dueTodayTasks.data.items.map((task) => task.id), [tToday.id]);
+  const upcomingTasks = await request(app.base, `/v1/goals/${goalA.id}/tasks?due=upcoming`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(upcomingTasks.data.items.map((task) => task.id), [tUpcoming.id, tLinked.id]);
+  const noDateTasks = await request(app.base, `/v1/goals/${goalA.id}/tasks?due=none`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(noDateTasks.data.items.map((task) => task.id), [tNone.id]);
+  const byMilestoneTasks = await request(app.base, `/v1/goals/${goalA.id}/tasks?milestoneId=${m1.id}`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(byMilestoneTasks.data.items.map((task) => task.id), [tOverdue.id, tLinked.id]);
+
+  // Task pagination and query validation.
+  const taskPage1 = await request(app.base, `/v1/goals/${goalA.id}/tasks?limit=2`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(taskPage1.data.items.map((task) => task.id), [tOverdue.id, tUpcoming.id]);
+  assert.ok(taskPage1.data.nextCursor);
+  const taskPage2 = await request(app.base, `/v1/goals/${goalA.id}/tasks?limit=2&cursor=${taskPage1.data.nextCursor}`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(taskPage2.data.items.map((task) => task.id), [tLinked.id, tNone.id]);
+  const taskPage3 = await request(app.base, `/v1/goals/${goalA.id}/tasks?limit=2&cursor=${taskPage2.data.nextCursor}`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(taskPage3.data.items.map((task) => task.id), [tToday.id]);
+  assert.equal(taskPage3.data.nextCursor, null);
+  for (const query of ["status=closed", "due=soon", "milestoneId=0"]) {
+    const badQuery = await request(app.base, `/v1/goals/${goalA.id}/tasks?${query}`, {
+      method: "GET",
+      cookie: aliceCookie,
+    });
+    assert.equal(badQuery.res.status, 422, query);
+    assert.equal(badQuery.data.error.code, "validation_error", query);
+  }
+
+  // Task get/update/unlink/delete and validation.
+  const gotTask = await request(app.base, `/v1/tasks/${tNone.id}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(gotTask.res.status, 200);
+  assert.equal(gotTask.data.task.title, "No date task");
+  const editedNone = await request(app.base, `/v1/tasks/${tNone.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "  Renamed task  ", dueDate: todayDate, milestoneId: m1.id },
+  });
+  assert.equal(editedNone.res.status, 200);
+  assert.equal(editedNone.data.task.title, "Renamed task");
+  assert.equal(editedNone.data.task.dueDate, todayDate);
+  assert.equal(editedNone.data.task.milestoneId, m1.id);
+  const clearedTask = await request(app.base, `/v1/tasks/${tNone.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { dueDate: null, milestoneId: null, completed: true },
+  });
+  assert.equal(clearedTask.res.status, 200);
+  assert.equal(clearedTask.data.task.dueDate, null);
+  assert.equal(clearedTask.data.task.milestoneId, null);
+  assert.ok(clearedTask.data.task.completedAt);
+  const reopenedTask = await request(app.base, `/v1/tasks/${tNone.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { completed: false },
+  });
+  assert.equal(reopenedTask.data.task.completedAt, null);
+  const emptyTaskPatch = await request(app.base, `/v1/tasks/${tNone.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: {},
+  });
+  assert.equal(emptyTaskPatch.res.status, 422);
+  assert.ok(emptyTaskPatch.data.error.details.fieldErrors.request);
+  const badTaskPatch = await request(app.base, `/v1/tasks/${tNone.id}`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "   ", dueDate: "not-a-date" },
+  });
+  assert.equal(badTaskPatch.res.status, 422);
+  assert.ok(badTaskPatch.data.error.details.fieldErrors.title);
+  assert.ok(badTaskPatch.data.error.details.fieldErrors.dueDate);
+
+  // Delete m1: its habit and tasks remain under the goal with milestoneId null.
+  const deleteM1 = await request(app.base, `/v1/milestones/${m1.id}`, {
+    method: "DELETE",
+    cookie: aliceCookie,
+    headers: authHeaders,
+  });
+  assert.equal(deleteM1.res.status, 200);
+  assert.equal(deleteM1.data.message, "Milestone deleted.");
+  assert.equal((await request(app.base, `/v1/milestones/${m1.id}`, { method: "GET", cookie: aliceCookie })).res.status, 404);
+  const unlinkedTask = await request(app.base, `/v1/tasks/${tLinked.id}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(unlinkedTask.data.task.milestoneId, null);
+  assert.equal(unlinkedTask.data.task.goalId, goalA.id);
+  const unlinkedHabit = await request(app.base, `/v1/habits/${linkedHabit.id}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(unlinkedHabit.data.habit.milestoneId, null);
+  assert.equal(unlinkedHabit.data.habit.goalId, goalA.id);
+  milestoneList = await request(app.base, `/v1/goals/${goalA.id}/milestones`, {
+    method: "GET",
+    cookie: aliceCookie,
+  });
+  assert.deepEqual(milestoneList.data.milestones.map((m) => m.id), [m3.id, m2.id]);
+  const reorderRest = await request(app.base, `/v1/goals/${goalA.id}/milestones/order`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { milestoneIds: [m2.id, m3.id] },
+  });
+  assert.deepEqual(reorderRest.data.milestones.map((m) => m.position), [0, 1]);
+
+  // Delete a task.
+  const removedTask = await request(app.base, `/v1/tasks/${tNone.id}`, {
+    method: "DELETE",
+    cookie: aliceCookie,
+    headers: authHeaders,
+  });
+  assert.equal(removedTask.res.status, 200);
+  assert.equal(removedTask.data.message, "Task deleted.");
+  assert.equal((await request(app.base, `/v1/tasks/${tNone.id}`, { method: "GET", cookie: aliceCookie })).res.status, 404);
+
+  // Cross-account isolation returns 404 on every planning resource.
+  for (const [path, method, body] of [
+    [`/v1/goals/${goalA.id}`, "GET"],
+    [`/v1/goals/${goalA.id}`, "PATCH", { title: "Bob" }],
+    [`/v1/goals/${goalA.id}`, "DELETE"],
+    [`/v1/goals/${goalA.id}/milestones`, "GET"],
+    [`/v1/goals/${goalA.id}/milestones`, "POST", { title: "Bob m" }],
+    [`/v1/goals/${goalA.id}/milestones/order`, "PUT", { milestoneIds: [] }],
+    [`/v1/milestones/${m2.id}`, "GET"],
+    [`/v1/milestones/${m2.id}`, "PATCH", { title: "Bob" }],
+    [`/v1/milestones/${m2.id}`, "DELETE"],
+    [`/v1/goals/${goalA.id}/tasks`, "GET"],
+    [`/v1/goals/${goalA.id}/tasks`, "POST", { title: "Bob t" }],
+    [`/v1/tasks/${tOverdue.id}`, "GET"],
+    [`/v1/tasks/${tOverdue.id}`, "PATCH", { title: "Bob" }],
+    [`/v1/tasks/${tOverdue.id}`, "DELETE"],
+  ]) {
+    const res = await request(app.base, path, {
+      method,
+      cookie: bobCookie,
+      ...(method !== "GET" ? { headers: authHeaders } : {}),
+      ...(body ? { body } : {}),
+    });
+    assert.equal(res.res.status, 404, `${method} ${path}`);
+  }
+  assert.deepEqual((await request(app.base, "/v1/goals", { method: "GET", cookie: bobCookie })).data.items, []);
+
+  // Deleting goal B cascades its milestones; history of goal A remains.
+  const removedGoal = await request(app.base, `/v1/goals/${goalB.id}`, {
+    method: "DELETE",
+    cookie: aliceCookie,
+    headers: authHeaders,
+  });
+  assert.equal(removedGoal.res.status, 200);
+  assert.equal(removedGoal.data.message, "Goal deleted.");
+  assert.equal((await request(app.base, `/v1/goals/${goalB.id}`, { method: "GET", cookie: aliceCookie })).res.status, 404);
+  assert.equal((await request(app.base, `/v1/milestones/${mOther.id}`, { method: "GET", cookie: aliceCookie })).res.status, 404);
+  assert.equal((await request(app.base, `/v1/goals/${goalA.id}`, { method: "GET", cookie: aliceCookie })).res.status, 200);
 });
