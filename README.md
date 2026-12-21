@@ -7,10 +7,10 @@ time).
 This repository contains:
 
 - the **Node.js + Express HTTP API** (plain JavaScript, ESM): routing, health
-  check, email+password authentication, request validation with
-  `express-validator`, rate limiting, security headers, CSRF protection,
-  structured logging, a central error boundary and interactive Swagger UI docs
-  generated from the route annotations;
+  check, email+password authentication with strong password rules, request
+  validation with `express-validator`, rate limiting, security headers, CSRF
+  protection, structured logging, a central error boundary and interactive
+  Swagger UI docs generated from the route annotations;
 - the **PostgreSQL data layer** (Prisma 7 schema and hand-written migrations,
   including constraints and triggers that Prisma cannot express);
 - the **software specification** ([`docs/Habit_Diary_Software_Specification.pdf`](docs/Habit_Diary_Software_Specification.pdf)).
@@ -55,13 +55,13 @@ the standard error envelope if PostgreSQL is unreachable.
 | `npm run dev` | Start the API with `node --watch` |
 | `npm start` | Start the API |
 | `npm test` | Run unit + HTTP tests (`node --test tests/*.test.js`); needs no database or SMTP |
-| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 81 invariant checks |
+| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 78 invariant checks |
 | `npm run db:generate` | `prisma generate` |
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:deploy` | `prisma migrate deploy` |
 | `npm run db:reset` | `prisma migrate reset` |
 | `npm run db:drift` | Verify the migrated DB matches `prisma/schema.prisma` |
-| `npm run db:cleanup` | One-off purge of expired sessions, verification tokens and password resets |
+| `npm run db:cleanup` | One-off purge of expired sessions and password resets |
 
 ## Environment variables
 
@@ -80,9 +80,8 @@ issues (values are never printed). `.env` is git-ignored.
 | `DOCS_ENABLED` | `true` | Serve Swagger UI at `/docs` and OpenAPI JSON at `/docs.json`; set `false` to hide docs (e.g. in production) |
 | `TRUST_PROXY` | `0` | Number of trusted reverse-proxy hops. Leave `0` when directly exposed; a higher value lets clients spoof `X-Forwarded-For` (which rate limiting keys on) |
 | `CORS_ORIGINS` | `http://localhost:5173` (required in production) | Comma-separated browser origins allowed with credentials |
-| `APP_URL` | `http://localhost:5173` | Base URL of the **web client** used to build links in emails |
+| `APP_URL` | `http://localhost:5173` | Base URL of the **web client** used to build password reset links in emails |
 | `SESSION_LIFETIME_SECONDS` | `2592000` (30 days) | Session lifetime, min 60 |
-| `EMAIL_VERIFY_TTL_SECONDS` | `86400` (24 hours) | Verification token lifetime, min 60 |
 | `PASSWORD_RESET_TTL_SECONDS` | `3600` (1 hour) | Reset token lifetime, min 60 |
 | `CLEANUP_INTERVAL_SECONDS` | `86400` (24 hours) | How often the server purges expired auth rows, min 60 |
 | `SMTP_HOST` | unset | SMTP server; if unset in development the app uses an Ethereal test inbox. Required in production |
@@ -110,7 +109,8 @@ src/
 │   ├── app-error.js            # typed operational errors
 │   ├── crypto.js               # random token + SHA-256 hashing
 │   ├── http-errors.js          # body-parser errors -> AppError (400/413/415)
-│   ├── mailer.js               # SMTP / Ethereal transport + email templates
+│   ├── mailer.js               # SMTP / Ethereal transport + password reset template
+│   ├── password-policy.js      # 8-72 chars, lower/upper/digit/special rules
 │   ├── prisma-errors.js        # Prisma / PostgreSQL errors -> AppError
 │   └── session-cookie.js       # cookie name/options helpers (__Host- in production)
 ├── middlewares/
@@ -157,8 +157,7 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
   components in `src/docs/swagger.js`.
 - Every mounted endpoint is listed with a descriptive summary, operation id, tag
   and documented responses/errors: **Health** (`GET /healthz`) and **Auth**
-  (`POST /v1/auth/register`, `GET /v1/auth/verify-email`,
-  `POST /v1/auth/resend-verification`, `POST /v1/auth/login`,
+  (`POST /v1/auth/register`, `POST /v1/auth/login`,
   `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password`,
   `POST /v1/auth/logout`, `POST /v1/auth/logout-all`, `GET /v1/auth/me`,
   `DELETE /v1/auth/account`).
@@ -208,7 +207,6 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
   | Login, per IP + email (failed attempts only) | 10 / 15 min |
   | Register per IP | 10 / hour |
   | Forgot password per IP | 5 / 15 min |
-  | Resend verification per IP | 5 / 15 min |
   | Reset password per IP | 10 / 15 min |
   | `/healthz` per IP | 120 / min |
 
@@ -216,9 +214,7 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
 
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
-| POST | `/register` | — | `email`, `password` (8–72 chars), optional `name` (≤ 100). Always returns the same `201` message. Existing emails receive an "account exists" notice instead of a verification link. |
-| GET | `/verify-email?token=…` | — | Single-use, hashed, TTL'd token. |
-| POST | `/resend-verification` | — | `email`; always a generic `200`. |
+| POST | `/register` | — | `email`, `password` (strong, 8–72 chars), optional `name` (≤ 100). Creates an **active** account immediately (no email verification) and returns `201` with the public user; an existing email returns `409 email_taken`. |
 | POST | `/login` | — | `email`, `password`; sets the session cookie. |
 | POST | `/forgot-password` | — | `email`; always a generic `200`. |
 | POST | `/reset-password` | — | `token`, `password`; consumes the token atomically, updates the password and revokes all sessions. |
@@ -229,8 +225,15 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
 
 Validation (via `express-validator`): emails are trimmed, lowercased and capped
 at 254 characters (matching the case-sensitive unique index on `users.email`);
-passwords are capped at 72 characters (bcrypt limit); unknown body fields are
-ignored; token query/body values must be strings.
+unknown body fields are ignored; token fields must be strings.
+
+Password rules (enforced on registration and password reset, by
+`src/lib/password-policy.js` and the validator chains): 8–72 characters, with at
+least one lowercase letter, one uppercase letter, one digit and one special
+character (anything other than a letter, digit or whitespace). Violations
+return `422 validation_error` with `details.fieldErrors.password`. Login and
+account deletion only cap the submitted password at 72 characters (bcrypt's
+input limit).
 
 Session handling:
 
@@ -244,22 +247,22 @@ Session handling:
 
 ### Email links and the frontend
 
-Email links point at the web client, not the API:
+There is no email verification step: a new account can sign in immediately and
+registration never sends an email. The only auth email is the password reset
+link, which points at the web client, not the API:
 
-- verification: `{APP_URL}/verify-email?token=…`
 - password reset: `{APP_URL}/reset-password?token=…`
-- "account exists" notice links to `{APP_URL}/forgot-password`
 
-The frontend pages read `token` from the query string and call
-`GET /v1/auth/verify-email?token=…` or `POST /v1/auth/reset-password`
-respectively, which avoids consuming tokens with GET prefetchers/scanners.
+The frontend page reads `token` from the query string and calls
+`POST /v1/auth/reset-password` with `{ "token", "password" }`, which avoids
+consuming tokens with GET prefetchers/scanners.
 
 ## Maintenance
 
-Expired sessions, verification tokens and password resets (and used reset
-tokens) are purged automatically every `CLEANUP_INTERVAL_SECONDS` by a timer in
-`src/server.js` (started once immediately, unref'd so it does not hold the
-process open), or on demand with `npm run db:cleanup` for external schedulers.
+Expired sessions and password resets (and used reset tokens) are purged
+automatically every `CLEANUP_INTERVAL_SECONDS` by a timer in `src/server.js`
+(started once immediately, unref'd so it does not hold the process open), or on
+demand with `npm run db:cleanup` for external schedulers.
 The server also logs and shuts down cleanly on `SIGINT`/`SIGTERM` (with a 10 s
 forced-exit fallback) and on unhandled rejections/exceptions.
 
@@ -281,12 +284,12 @@ Rules enforced by the database (see the migration for exact definitions):
 | `locale` ∈ `en`, `fr`; `check_ins.status` ∈ `done`, `skipped` | native enum types |
 | `users.timezone` is a valid IANA name | `users_validate_timezone` trigger |
 | `users.email` non-blank and unique; duplicate returns `409` | CHECK + unique index `users_email_key` |
-| Verification / reset token hashes are unique and expire after creation | CHECK + unique constraints |
+| Password reset token hashes are unique and expire after creation | CHECK + unique constraints |
 | Session token is 64 lowercase hex chars, `expires_at > created_at` | `sessions` CHECK constraints |
 | Goal year ∈ 2026–2100; titles, journal bodies, AI kinds not blank | CHECK constraints |
 | Habit/task milestone must belong to the same goal | composite FK `(milestone_id, goal_id)` |
 | Deleting a milestone unlinks habits/tasks | `milestones_unlink_children` trigger |
-| Deleting a goal/user cascades (goals, milestones, habits, schedules, check-ins, tasks, journal, AI requests, sessions, tokens) | FK `ON DELETE CASCADE` |
+| Deleting a goal/user cascades (goals, milestones, habits, schedules, check-ins, tasks, journal, AI requests, sessions, password resets) | FK `ON DELETE CASCADE` |
 | Habit starts at `MIN(habit_schedules.effective_from)` and always has ≥ 1 schedule | deferred triggers |
 | Measurable vs yes/no schedule rules; `unit` immutable per habit | CHECK constraints + `habit_schedules_validate` trigger |
 | Check-in day within habit start and the user's current diary day; amount rules; skip budget per calendar month | `check_ins_validate` + deferred `check_ins_enforce_skip_budget` triggers |
@@ -301,35 +304,43 @@ in the past, AI caps/retention, and validation of user input lengths.
 ## Tests
 
 - `npm test` starts real HTTP servers on ephemeral loopback ports (via
-  `app.listen(0)` and `fetch`) backed by an in-memory `FakeAuthRepo`, fake
-  mailer and stub database. Covers registration/verification/login/logout,
-  password reset single-use semantics, account deletion, explanation-free
-  duplicate registration, `express-validator` errors and sanitization,
-  malformed JSON / oversized body / wrong content type mapping, CSRF and CORS
-  behaviour, production `__Host-` cookie + HSTS, and login rate limiting. No
-  `.env`, database or SMTP is needed. It also asserts that every mounted route
-  appears in `/docs.json` with a summary, description, operation id, tag and
-  responses, that `/docs` serves Swagger UI with its bundle reachable, and that
+  `app.listen(0)` and `fetch`) plus service-level unit tests, backed by an
+  in-memory `FakeAuthRepo`, fake mailer and stub database. Covers immediate
+  activation on registration (no email sent, no verification routes),
+  password-strength rules (`422 fieldErrors`), duplicate email (`409
+  email_taken`, case-insensitive, including the unique-constraint race),
+  login/logout, single-use atomic password reset with session revocation,
+  account deletion, `express-validator` sanitization, malformed JSON /
+  oversized body / wrong content type mapping, CSRF and CORS behaviour,
+  production `__Host-` cookie + HSTS, and login rate limiting. No `.env`,
+  database or SMTP is needed. It also asserts that every mounted route appears
+  in `/docs.json` with a summary, description, operation id, tag and responses,
+  that `/docs` serves Swagger UI with its bundle reachable, and that
   `DOCS_ENABLED=false` disables both docs routes.
 - `npm run test:schema` (or `bash scripts/test-schema.sh`) creates a throwaway
   database on the local PostgreSQL socket, runs `prisma migrate deploy`, asserts
   `prisma migrate diff` reports no drift, then executes the database invariant
-  checks (81 checks, including the email/password tables added in
-  `1_email_auth`). Set `TEST_DATABASE_URL` to use an existing disposable
-  database. Requires `psql`, `createdb`, `dropdb`. This is separate from
-  `npm test` because it needs PostgreSQL.
+  checks (78 checks, including the email/password and reset tables added in
+  `1_email_auth` and the removal of email-verification structures in
+  `2_drop_email_verification`). Set `TEST_DATABASE_URL` to use an existing
+  disposable database. Requires `psql`, `createdb`, `dropdb`. This is separate
+  from `npm test` because it needs PostgreSQL.
 
 ## Deviations from the specification
 
 - **Email + password instead of Google Sign-In (FR-AUTH-01/02):** migration
   `1_email_auth` removes `google_sub` and adds `password_hash`,
-  `email_verified_at`, `email_verifications` and `password_resets`.
-  `GET /v1/auth/verify-email` replaces the Google callback. Email is now the
-  unique login key; accounts are deleted via `DELETE /v1/auth/account`
-  (FR-AUTH-09).
+  `email_verified_at`, `email_verifications` and `password_resets`. Email is now
+  the unique login key and `POST /v1/auth/login` replaces the Google callback;
+  accounts are deleted via `DELETE /v1/auth/account` (FR-AUTH-09).
+  `2_drop_email_verification` then removes `email_verified_at` and
+  `email_verifications`: there is no email verification step and accounts are
+  active as soon as they register. Passwords must satisfy the
+  `src/lib/password-policy.js` strength rules (8–72 characters with lowercase,
+  uppercase, digit and special character).
 - **`JWT_SECRET` is gone:** sessions are opaque random tokens, so no JWT secret
   is needed. `.env.example` and `loadEnv()` no longer require it.
 - **Error codes added** for the new auth flows: `invalid_json`,
   `payload_too_large`, `unsupported_media_type`, `csrf_failed`,
-  `rate_limited`, `invalid_token`, `invalid_credentials`,
-  `email_not_verified`, `unauthenticated`.
+  `rate_limited`, `invalid_token`, `invalid_credentials`, `email_taken`,
+  `unauthenticated`.

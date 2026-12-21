@@ -21,7 +21,7 @@ server.on("error", (err) => {
 async function purgeExpiredAuthRecords() {
   try {
     const counts = await app.locals.authService.cleanupExpired();
-    if (counts.sessions || counts.emailVerifications || counts.passwordResets) {
+    if (counts.sessions || counts.passwordResets) {
       logger.info("Purged expired auth records", counts);
     }
   } catch (err) {

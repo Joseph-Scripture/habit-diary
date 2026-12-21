@@ -6,9 +6,7 @@ import {
   registerRules,
   loginRules,
   forgotPasswordRules,
-  resendVerificationRules,
   resetPasswordRules,
-  verifyEmailRules,
   deleteAccountRules,
 } from "../../middlewares/validate.js";
 
@@ -28,9 +26,10 @@ export function createAuthRouter(authService, limiters) {
    *     tags: [Auth]
    *     summary: Register a new account
    *     description: >-
-   *       Creates an account and emails a verification link. The response is identical whether or
-   *       not the email is already registered; if it is, the existing owner receives a
-   *       "someone tried to sign up" notice instead of a verification link.
+   *       Creates an active account immediately; no email verification is needed. The password
+   *       must be 8-72 characters and contain a lowercase letter, an uppercase letter, a number and
+   *       a special character. Emails are trimmed and case-insensitive; an already registered
+   *       email is rejected with `409 email_taken`.
    *     operationId: register
    *     requestBody:
    *       required: true
@@ -40,15 +39,24 @@ export function createAuthRouter(authService, limiters) {
    *             $ref: '#/components/schemas/RegisterRequest'
    *     responses:
    *       201:
-   *         description: Registration accepted. Check email for the next step.
+   *         description: Account created and ready to sign in.
    *         content:
    *           application/json:
    *             schema:
-   *               $ref: '#/components/schemas/MessageResponse'
+   *               $ref: '#/components/schemas/RegisterResponse'
    *             example:
-   *               message: Account created. Please check your email to verify your address.
+   *               message: Account created successfully. You can now sign in.
+   *               user:
+   *                 id: 4c7b6a7e-9a1d-4f2e-8b3c-1f2e3d4c5b6a
+   *                 email: alice@example.com
+   *                 name: Alice
+   *                 timezone: Africa/Douala
+   *                 locale: en
+   *                 createdAt: "2026-12-21T12:00:00.000Z"
    *       403:
    *         $ref: '#/components/responses/CsrfRejected'
+   *       409:
+   *         $ref: '#/components/responses/EmailTaken'
    *       415:
    *         $ref: '#/components/responses/UnsupportedMediaType'
    *       422:
@@ -57,153 +65,6 @@ export function createAuthRouter(authService, limiters) {
    *         $ref: '#/components/responses/RateLimited'
    */
   router.post("/register", limiters.register, validate(...registerRules), ctrl.register);
-
-  /**
-   * @openapi
-   * /v1/auth/verify-email:
-   *   get:
-   *     tags: [Auth]
-   *     summary: Verify an email address
-   *     description: >-
-   *       Consumes the single-use token from the verification email link and marks the account
-   *       email as verified.
-   *     operationId: verifyEmail
-   *     parameters:
-   *       - in: query
-   *         name: token
-   *         required: true
-   *         description: Raw verification token from the email link.
-   *         schema:
-   *           type: string
-   *           minLength: 1
-   *           maxLength: 256
-   *     responses:
-   *       200:
-   *         description: Email verified successfully.
-   *         content:
-   *           application/json:
-   *             schema:
-   *               $ref: '#/components/schemas/MessageResponse'
-   *             example:
-   *               message: Email verified successfully.
-   *       400:
-   *         description: The token is invalid, already used or expired (`invalid_token`).
-   *         content:
-   *           application/json:
-   *             schema:
-   *               $ref: '#/components/schemas/Error'
-   *             example:
-   *               error:
-   *                 code: invalid_token
-   *                 message: This verification link is invalid or has expired.
-   *       422:
-   *         $ref: '#/components/responses/ValidationError'
-   *       429:
-   *         $ref: '#/components/responses/RateLimited'
-   */
-  router.get("/verify-email", validate(...verifyEmailRules), ctrl.verifyEmail);
-
-  /**
-   * @openapi
-   * /v1/auth/resend-verification:
-   *   post:
-   *     tags: [Auth]
-   *     summary: Resend the verification email
-   *     description: >-
-   *       Sends a fresh verification link when the email belongs to an existing unverified account.
-   *       Always responds with the same generic message.
-   *     operationId: resendVerification
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema:
-   *             $ref: '#/components/schemas/EmailRequest'
-   *     responses:
-   *       200:
-   *         description: Request accepted. A new link is sent only for registered, unverified emails.
-   *         content:
-   *           application/json:
-   *             schema:
-   *               $ref: '#/components/schemas/MessageResponse'
-   *             example:
-   *               message: If that email is registered and unverified, a new link has been sent.
-   *       403:
-   *         $ref: '#/components/responses/CsrfRejected'
-   *       415:
-   *         $ref: '#/components/responses/UnsupportedMediaType'
-   *       422:
-   *         $ref: '#/components/responses/ValidationError'
-   *       429:
-   *         $ref: '#/components/responses/RateLimited'
-   */
-  router.post("/resend-verification", limiters.resendVerification, validate(...resendVerificationRules), ctrl.resendVerification);
-
-  /**
-   * @openapi
-   * /v1/auth/login:
-   *   post:
-   *     tags: [Auth]
-   *     summary: Sign in and start a session
-   *     description: >-
-   *       Verifies the credentials and sets an HttpOnly session cookie (`session_token`, or
-   *       `__Host-session_token` in production). A new session token is issued on every sign-in.
-   *     operationId: login
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema:
-   *             $ref: '#/components/schemas/LoginRequest'
-   *     responses:
-   *       200:
-   *         description: Signed in. The session cookie is set on the response.
-   *         headers:
-   *           Set-Cookie:
-   *             description: HttpOnly, SameSite=Lax session cookie (also Secure in production).
-   *             schema:
-   *               type: string
-   *               example: session_token=abc123; Path=/; HttpOnly; SameSite=Lax
-   *         content:
-   *           application/json:
-   *             schema:
-   *               $ref: '#/components/schemas/MessageResponse'
-   *             example:
-   *               message: Signed in successfully.
-   *       401:
-   *         description: Invalid email or password (`invalid_credentials`).
-   *         content:
-   *           application/json:
-   *             schema:
-   *               $ref: '#/components/schemas/Error'
-   *             example:
-   *               error:
-   *                 code: invalid_credentials
-   *                 message: Invalid email or password.
-   *       403:
-   *         description: Email not verified (`email_not_verified`) or cross-origin request blocked (`csrf_failed`).
-   *         content:
-   *           application/json:
-   *             schema:
-   *               $ref: '#/components/schemas/Error'
-   *             examples:
-   *               email_not_verified:
-   *                 value:
-   *                   error:
-   *                     code: email_not_verified
-   *                     message: Please verify your email address before signing in.
-   *               csrf_failed:
-   *                 value:
-   *                   error:
-   *                     code: csrf_failed
-   *                     message: Request origin is not allowed.
-   *       415:
-   *         $ref: '#/components/responses/UnsupportedMediaType'
-   *       422:
-   *         $ref: '#/components/responses/ValidationError'
-   *       429:
-   *         $ref: '#/components/responses/RateLimited'
-   */
   router.post("/login", limiters.login, validate(...loginRules), ctrl.login);
 
   /**

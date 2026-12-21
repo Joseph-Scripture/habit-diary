@@ -95,16 +95,7 @@ run_err "duplicate email" \
 run_ok "user can have a password hash" \
   "UPDATE users SET password_hash = '\$2a\$12\$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' WHERE id = '$U1'"
 
-# --- email verifications & password resets ----------------------------------
-run_ok "valid email verification token" \
-  "INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES ('$U1', repeat('d', 64), now() + interval '1 day')"
-run_err "duplicate verification token hash" \
-  "INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES ('$U2', repeat('d', 64), now() + interval '1 day')" \
-  "email_verifications_token_hash_key"
-run_err "verification token expiring before creation" \
-  "INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES ('$U1', repeat('e', 64), now() - interval '1 day')" \
-  "email_verifications_expires_after_creation"
-
+# --- password resets --------------------------------------------------------
 run_ok "valid password reset token (unused)" \
   "INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ('$U2', repeat('f', 64), now() + interval '1 hour')"
 run_err "duplicate password reset token hash" \
@@ -134,9 +125,8 @@ run_val "all expected indexes exist" \
      'milestones_goal_id_idx', 'habits_goal_id_idx', 'habits_milestone_id_goal_id_idx',
      'tasks_goal_id_idx', 'tasks_milestone_id_goal_id_idx',
      'ai_requests_user_id_created_at_idx', 'ai_requests_user_id_kind_created_at_idx',
-     'email_verifications_user_id_idx', 'email_verifications_expires_at_idx',
      'password_resets_user_id_idx', 'password_resets_expires_at_idx')" \
-  "14"
+  "12"
 
 # --- goals & milestones -----------------------------------------------------
 run_ok "seed goals and milestones" \
@@ -340,7 +330,6 @@ run_val "account deletion cascades to goals, milestones, journal, AI requests, s
         + (SELECT count(*) FROM journal_entries WHERE user_id = '$U2')
         + (SELECT count(*) FROM ai_requests WHERE user_id = '$U2')
         + (SELECT count(*) FROM sessions WHERE user_id = '$U2')
-        + (SELECT count(*) FROM email_verifications WHERE user_id = '$U2')
         + (SELECT count(*) FROM password_resets WHERE user_id = '$U2')" "0"
 
 echo

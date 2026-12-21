@@ -1,4 +1,4 @@
-// One-off purge of expired sessions, verification tokens and password resets.
+// One-off purge of expired sessions and password resets.
 // The server also runs this on a timer (CLEANUP_INTERVAL_SECONDS); this script
 // is for cron/scheduled deployments that prefer an external trigger.
 import { loadEnv } from "../src/config/env.js";

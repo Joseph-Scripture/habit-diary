@@ -67,11 +67,6 @@ export function createRateLimiters() {
       limit: 5,
       message: "Too many password reset requests. Please try again later.",
     }),
-    resendVerification: makeLimiter({
-      windowMs: 15 * MINUTE,
-      limit: 5,
-      message: "Too many verification email requests. Please try again later.",
-    }),
     resetPassword: makeLimiter({
       windowMs: 15 * MINUTE,
       limit: 10,

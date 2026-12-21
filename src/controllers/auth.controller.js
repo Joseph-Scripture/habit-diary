@@ -10,8 +10,6 @@ export class AuthController {
   constructor(authService) {
     this.authService = authService;
     this.register            = this.register.bind(this);
-    this.verifyEmail         = this.verifyEmail.bind(this);
-    this.resendVerification  = this.resendVerification.bind(this);
     this.login               = this.login.bind(this);
     this.logout              = this.logout.bind(this);
     this.logoutAll           = this.logoutAll.bind(this);
@@ -24,25 +22,18 @@ export class AuthController {
   async register(req, res, next) {
     try {
       const { email, password, name } = req.body;
-      await this.authService.register({ email, password, name });
-      // Identical response whether or not the email was already registered.
+      const { user } = await this.authService.register({ email, password, name });
       res.status(201).json({
-        message: "Account created. Please check your email to verify your address.",
+        message: "Account created successfully. You can now sign in.",
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          timezone: user.timezone,
+          locale: user.locale,
+          createdAt: user.createdAt,
+        },
       });
-    } catch (err) { next(err); }
-  }
-
-  async verifyEmail(req, res, next) {
-    try {
-      const result = await this.authService.verifyEmail(req.query.token);
-      res.json(result);
-    } catch (err) { next(err); }
-  }
-
-  async resendVerification(req, res, next) {
-    try {
-      await this.authService.resendVerification(req.body.email);
-      res.json({ message: "If that email is registered and unverified, a new link has been sent." });
     } catch (err) { next(err); }
   }
 
@@ -90,8 +81,8 @@ export class AuthController {
 
   async me(req, res, next) {
     try {
-      const { id, email, name, timezone, locale, emailVerifiedAt, createdAt } = req.user;
-      res.json({ user: { id, email, name, timezone, locale, emailVerifiedAt, createdAt } });
+      const { id, email, name, timezone, locale, createdAt } = req.user;
+      res.json({ user: { id, email, name, timezone, locale, createdAt } });
     } catch (err) { next(err); }
   }
 

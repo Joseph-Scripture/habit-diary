@@ -4,6 +4,8 @@ import bcrypt from "bcryptjs";
 import { createApp } from "../src/app.js";
 import { FakeAuthRepo, createFakeMailer, testEnv, stubDb } from "./helpers/fake-auth-repo.js";
 
+const PASSWORD = "Correct-Horse-9";
+
 async function start(overrides = {}) {
   const repo = overrides.repo || new FakeAuthRepo();
   const mailer = overrides.mailer || createFakeMailer();
@@ -41,6 +43,13 @@ async function request(base, path, { method = "POST", body, headers = {}, cookie
   let data;
   try { data = JSON.parse(text); } catch { data = text; }
   return { res, data };
+}
+
+async function registerAndLogin(base, email = "alice@example.com", password = PASSWORD) {
+  await request(base, "/v1/auth/register", { body: { email, password } });
+  const login = await request(base, "/v1/auth/login", { body: { email, password } });
+  const rawCookie = login.res.headers.getSetCookie().find((c) => c.startsWith("session_token="));
+  return { login, cookie: rawCookie?.split(";")[0], rawCookie };
 }
 
 const ORIGIN = "http://localhost:5173";
@@ -101,67 +110,117 @@ test("express-validator returns 422 fieldErrors and sanitizes input", async (t) 
   assert.ok(invalid.data.error.details.fieldErrors.name);
 
   const objectEmail = await request(app.base, "/v1/auth/register", {
-    body: { email: { $ne: null }, password: "correct horse" },
+    body: { email: { $ne: null }, password: PASSWORD },
   });
   assert.equal(objectEmail.res.status, 422);
 
-  // Email is trimmed + lowercased, name trimmed, empty name becomes optional.
-  const ok = await request(app.base, "/v1/auth/register", {
-    body: { email: "  Alice@Example.COM  ", password: "correct horse", name: "  Alice  ", role: "admin" },
-  });
-  assert.equal(ok.res.status, 201);
-  assert.deepEqual(Object.keys(ok.data), ["message"]);
-  const user = await app.repo.findUserByEmail("alice@example.com");
-  assert.ok(user);
-  assert.equal(user.name, "Alice");
-
-  const blankName = await request(app.base, "/v1/auth/register", {
-    body: { email: "bob@example.com", password: "correct horse", name: "   " },
-  });
-  assert.equal(blankName.res.status, 201);
-  assert.equal((await app.repo.findUserByEmail("bob@example.com")).name, null);
+  // Every strength rule is enforced on registration.
+  const weakCases = [
+    ["Short1!", /between 8 and 72|at least 8/i],
+    ["alllowercase1!", /uppercase/],
+    ["ALLUPPERCASE1!", /lowercase/],
+    ["NoDigitsHere!!", /number/],
+    ["NoSpecial123", /special/],
+    ["Aa1!" + "x".repeat(69), /between 8 and 72|at most 72/i],
+  ];
+  for (const [index, [password, pattern]] of weakCases.entries()) {
+    const res = await request(app.base, "/v1/auth/register", {
+      body: { email: `weak${index}@example.com`, password },
+    });
+    assert.equal(res.res.status, 422, `password ${JSON.stringify(password)} should be rejected`);
+    assert.equal(res.data.error.code, "validation_error");
+    const messages = res.data.error.details.fieldErrors.password || [];
+    assert.ok(messages.some((m) => pattern.test(m)), `expected ${pattern} in ${JSON.stringify(messages)}`);
+  }
+  assert.equal(app.repo.users.size, 0);
 });
 
-test("verify-email query token is validated (object token cannot crash the server)", async (t) => {
+test("register sanitizes input, ignores unknown fields and does not return secrets", async (t) => {
   const app = await start();
   t.after(() => app.close());
 
-  const missing = await request(app.base, "/v1/auth/verify-email", { method: "GET" });
-  assert.equal(missing.res.status, 422);
-  assert.ok(missing.data.error.details.fieldErrors.token);
+  // Email is trimmed + lowercased, name trimmed, extra fields ignored, no secrets returned.
+  const ok = await request(app.base, "/v1/auth/register", {
+    body: { email: "  Alice@Example.COM  ", password: PASSWORD, name: "  Alice  ", role: "admin" },
+  });
+  assert.equal(ok.res.status, 201);
+  assert.equal(ok.data.message, "Account created successfully. You can now sign in.");
+  assert.equal(ok.data.user.email, "alice@example.com");
+  assert.equal(ok.data.user.name, "Alice");
+  assert.equal(ok.data.user.passwordHash, undefined);
+  assert.equal(ok.data.user.role, undefined);
+  const user = await app.repo.findUserByEmail("alice@example.com");
+  assert.ok(user);
+  assert.equal(user.name, "Alice");
+  assert.equal(user.role, undefined);
+  assert.notEqual(user.passwordHash, PASSWORD);
+  assert.equal(app.mailer.sent.length, 0);
 
-  const objectToken = await request(app.base, "/v1/auth/verify-email?token[x]=1", { method: "GET" });
-  assert.equal(objectToken.res.status, 422);
+  // Optional name: blank becomes null; omitted also works.
+  const blankName = await request(app.base, "/v1/auth/register", {
+    body: { email: "bob@example.com", password: PASSWORD, name: "   " },
+  });
+  assert.equal(blankName.res.status, 201);
+  assert.equal((await app.repo.findUserByEmail("bob@example.com")).name, null);
 
-  const unknown = await request(app.base, "/v1/auth/verify-email?token=deadbeef", { method: "GET" });
-  assert.equal(unknown.res.status, 400);
-  assert.equal(unknown.data.error.code, "invalid_token");
+  const noName = await request(app.base, "/v1/auth/register", {
+    body: { email: "carol@example.com", password: PASSWORD },
+  });
+  assert.equal(noName.res.status, 201);
+  assert.equal(noName.data.user.name, null);
 });
 
-test("full HTTP auth flow: register, verify, login, me, account deletion", async (t) => {
+test("register rejects an existing email with 409 and never returns credentials", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const first = await request(app.base, "/v1/auth/register", {
+    body: { email: "alice@example.com", password: PASSWORD },
+  });
+  assert.equal(first.res.status, 201);
+
+  for (const email of ["alice@example.com", "  ALICE@Example.COM "]) {
+    const dup = await request(app.base, "/v1/auth/register", {
+      body: { email, password: "Another-Password-8" },
+    });
+    assert.equal(dup.res.status, 409);
+    assert.equal(dup.data.error.code, "email_taken");
+    assert.equal(dup.data.error.message, "An account with this email already exists.");
+    assert.equal(JSON.stringify(dup.data).includes("passwordHash"), false);
+  }
+  assert.equal(app.repo.users.size, 1);
+  assert.equal(app.mailer.sent.length, 0);
+});
+
+test("email verification endpoints are no longer mounted", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  const verify = await request(app.base, "/v1/auth/verify-email?token=deadbeef", { method: "GET" });
+  assert.equal(verify.res.status, 404);
+  assert.equal(verify.data.error.code, "not_found");
+
+  const resend = await request(app.base, "/v1/auth/resend-verification", {
+    body: { email: "alice@example.com" },
+  });
+  assert.equal(resend.res.status, 404);
+  assert.equal(resend.data.error.code, "not_found");
+});
+
+test("full HTTP flow: register is immediately active, login, me, account deletion", async (t) => {
   const app = await start();
   t.after(() => app.close());
 
   const reg = await request(app.base, "/v1/auth/register", {
-    body: { email: "Alice@Example.com", password: "correct horse" },
+    body: { email: "Alice@Example.com", password: PASSWORD, name: "Alice" },
   });
   assert.equal(reg.res.status, 201);
+  assert.equal(reg.data.user.email, "alice@example.com");
+  assert.equal(app.mailer.sent.length, 0);
 
-  // Registering the same email again is indistinguishable from the outside.
-  const dup = await request(app.base, "/v1/auth/register", {
-    body: { email: "alice@example.com", password: "another horse" },
-  });
-  assert.equal(dup.res.status, 201);
-  assert.deepEqual(dup.data, reg.data);
-  assert.equal(app.repo.users.size, 1);
-  assert.equal(app.mailer.sent.filter((m) => m.type === "account_exists").length, 1);
-
-  const verification = app.mailer.sent.find((m) => m.type === "verification");
-  const verify = await request(app.base, `/v1/auth/verify-email?token=${verification.token}`, { method: "GET" });
-  assert.equal(verify.res.status, 200);
-
+  // No verification needed: the very next login succeeds.
   const login = await request(app.base, "/v1/auth/login", {
-    body: { email: "ALICE@EXAMPLE.COM", password: "correct horse" },
+    body: { email: "ALICE@EXAMPLE.COM", password: PASSWORD },
     headers: { origin: ORIGIN },
   });
   assert.equal(login.res.status, 200);
@@ -176,7 +235,9 @@ test("full HTTP auth flow: register, verify, login, me, account deletion", async
   const me = await request(app.base, "/v1/auth/me", { method: "GET", cookie });
   assert.equal(me.res.status, 200);
   assert.equal(me.data.user.email, "alice@example.com");
+  assert.equal(me.data.user.name, "Alice");
   assert.equal(me.data.user.passwordHash, undefined);
+  assert.equal(me.data.user.emailVerifiedAt, undefined);
   assert.equal(me.data.user.updatedAt, undefined);
 
   const noAuth = await request(app.base, "/v1/auth/me", { method: "GET" });
@@ -186,18 +247,20 @@ test("full HTTP auth flow: register, verify, login, me, account deletion", async
     method: "DELETE",
     cookie,
     headers: { origin: ORIGIN },
-    body: { password: "wrong password" },
+    body: { password: "Wrong-Password-1" },
   });
   assert.equal(wrongDelete.res.status, 401);
-  assert.ok(app.repo.users.size === 1);
+  assert.equal(wrongDelete.data.error.code, "invalid_credentials");
+  assert.equal(app.repo.users.size, 1);
 
   const del = await request(app.base, "/v1/auth/account", {
     method: "DELETE",
     cookie,
     headers: { origin: ORIGIN },
-    body: { password: "correct horse" },
+    body: { password: PASSWORD },
   });
   assert.equal(del.res.status, 200);
+  assert.equal(del.data.message, "Account deleted.");
   assert.equal(app.repo.users.size, 0);
 
   const afterDelete = await request(app.base, "/v1/auth/me", { method: "GET", cookie });
@@ -208,15 +271,7 @@ test("logout and logout-all revoke sessions and clear the cookie", async (t) => 
   const app = await start();
   t.after(() => app.close());
 
-  await request(app.base, "/v1/auth/register", { body: { email: "alice@example.com", password: "correct horse" } });
-  const token = app.mailer.sent.find((m) => m.type === "verification").token;
-  await request(app.base, `/v1/auth/verify-email?token=${token}`, { method: "GET" });
-
-  const login = await request(app.base, "/v1/auth/login", {
-    body: { email: "alice@example.com", password: "correct horse" },
-  });
-  const rawCookie = login.res.headers.getSetCookie().find((c) => c.startsWith("session_token="));
-  const cookie = rawCookie.split(";")[0];
+  const { cookie } = await registerAndLogin(app.base);
   assert.equal(app.repo.sessions.size, 1);
 
   const logout = await request(app.base, "/v1/auth/logout", { cookie });
@@ -225,7 +280,7 @@ test("logout and logout-all revoke sessions and clear the cookie", async (t) => 
   assert.match(logout.res.headers.getSetCookie().join(";"), /session_token=/);
 
   const loginAgain = await request(app.base, "/v1/auth/login", {
-    body: { email: "alice@example.com", password: "correct horse" },
+    body: { email: "alice@example.com", password: PASSWORD },
   });
   const cookie2 = loginAgain.res.headers.getSetCookie().find((c) => c.startsWith("session_token=")).split(";")[0];
   const logoutAll = await request(app.base, "/v1/auth/logout-all", { cookie: cookie2 });
@@ -237,7 +292,7 @@ test("CSRF guard blocks cross-origin writes and CORS always varies on Origin", a
   const app = await start();
   t.after(() => app.close());
 
-  const creds = { email: "a@example.com", password: "some password" };
+  const creds = { email: "a@example.com", password: "Wrong-Password-1" };
 
   const evil = await request(app.base, "/v1/auth/login", { body: creds, headers: { origin: "http://evil.example" } });
   assert.equal(evil.res.status, 403);
@@ -290,15 +345,14 @@ test("production uses __Host- cookie prefix, Secure and HSTS", async (t) => {
   const app = await start({ repo, env: { NODE_ENV: "production" } });
   t.after(() => app.close());
 
-  const passwordHash = await bcrypt.hash("correct horse", 12);
-  const user = await repo.createUser({ email: "alice@example.com", name: null, passwordHash });
-  await repo.updateUser(user.id, { emailVerifiedAt: new Date() });
+  const passwordHash = await bcrypt.hash(PASSWORD, 12);
+  await repo.createUser({ email: "alice@example.com", name: null, passwordHash });
 
   const health = await request(app.base, "/healthz", { method: "GET" });
   assert.match(health.res.headers.get("strict-transport-security"), /max-age=31536000/);
 
   const login = await request(app.base, "/v1/auth/login", {
-    body: { email: "alice@example.com", password: "correct horse" },
+    body: { email: "alice@example.com", password: PASSWORD },
     headers: { origin: ORIGIN },
   });
   assert.equal(login.res.status, 200);
@@ -329,9 +383,6 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
   const expected = {
     "get /healthz": "Check API and database health",
     "post /v1/auth/register": "Register a new account",
-    "get /v1/auth/verify-email": "Verify an email address",
-    "post /v1/auth/resend-verification": "Resend the verification email",
-    "post /v1/auth/login": "Sign in and start a session",
     "post /v1/auth/forgot-password": "Request a password reset link",
     "post /v1/auth/reset-password": "Reset the password with a reset token",
     "post /v1/auth/logout": "Sign out of the current session",
@@ -352,6 +403,8 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     }
   }
   assert.deepEqual(documented, expected);
+  assert.equal(spec.paths["/v1/auth/verify-email"], undefined);
+  assert.equal(spec.paths["/v1/auth/resend-verification"], undefined);
 
   // Operation ids are unique, and cookie-authenticated routes declare security.
   const ids = Object.values(spec.paths).flatMap((item) => Object.values(item).map((op) => op.operationId));
@@ -359,6 +412,12 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
   assert.deepEqual(spec.paths["/v1/auth/me"].get.security, [{ sessionCookie: [] }]);
   assert.deepEqual(spec.paths["/v1/auth/account"].delete.security, [{ sessionCookie: [] }]);
   assert.equal(spec.components.securitySchemes.sessionCookie.in, "cookie");
+
+  // Registration documents success with the user plus the duplicate-email error.
+  assert.ok(spec.paths["/v1/auth/register"].post.responses["201"]);
+  assert.ok(spec.paths["/v1/auth/register"].post.responses["409"]);
+  assert.equal(spec.components.schemas.User.properties.emailVerifiedAt, undefined);
+  assert.equal(spec.components.schemas.User.properties.passwordHash, undefined);
 
   // Swagger UI page is served with a CSP that permits its inline bootstrap.
   const ui = await request(app.base, "/docs", { method: "GET" });
@@ -392,7 +451,7 @@ test("failed logins are rate limited per IP + email with 429 and Retry-After", a
   let last;
   for (let i = 0; i < 11; i++) {
     last = await request(app.base, "/v1/auth/login", {
-      body: { email: "target@example.com", password: "wrong password" },
+      body: { email: "target@example.com", password: "Wrong-Password-1" },
     });
     if (i < 10) assert.equal(last.res.status, 401, `attempt ${i + 1} should be 401`);
   }

@@ -1,5 +1,6 @@
-import { body, query, validationResult } from "express-validator";
+import { body, validationResult } from "express-validator";
 import { AppError } from "../lib/app-error.js";
+import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from "../lib/password-policy.js";
 
 function handleValidationErrors(req, res, next) {
   const result = validationResult(req);
@@ -43,20 +44,18 @@ const existingPassword = () =>
   body("password")
     .exists({ values: "falsy" }).withMessage("Password is required.").bail()
     .isString().withMessage("Password must be a string.").bail()
-    .isLength({ max: 72 }).withMessage("Password must be at most 72 characters.");
+    .isLength({ max: PASSWORD_MAX_LENGTH }).withMessage(`Password must be at most ${PASSWORD_MAX_LENGTH} characters.`);
 
 const newPassword = () =>
   body("password")
     .exists({ values: "falsy" }).withMessage("Password is required.").bail()
     .isString().withMessage("Password must be a string.").bail()
-    .isLength({ min: 8, max: 72 }).withMessage("Password must be between 8 and 72 characters.");
-
-const rawToken = (source) =>
-  source("token")
-    .exists({ values: "falsy" }).withMessage("Token is required.").bail()
-    .isString().withMessage("Token must be a string.").bail()
-    .trim()
-    .isLength({ min: 1, max: 256 }).withMessage("Token is invalid.");
+    .isLength({ min: PASSWORD_MIN_LENGTH, max: PASSWORD_MAX_LENGTH })
+      .withMessage(`Password must be between ${PASSWORD_MIN_LENGTH} and ${PASSWORD_MAX_LENGTH} characters.`)
+    .matches(/[a-z]/).withMessage("Password must contain a lowercase letter.")
+    .matches(/[A-Z]/).withMessage("Password must contain an uppercase letter.")
+    .matches(/[0-9]/).withMessage("Password must contain a number.")
+    .matches(/[^A-Za-z0-9\s]/).withMessage("Password must contain a special character.");
 
 // ── Route rule sets ─────────────────────────────────────────────────────────
 
@@ -75,10 +74,13 @@ export const loginRules = [email(), existingPassword()];
 
 export const forgotPasswordRules = [email()];
 
-export const resendVerificationRules = [email()];
-
-export const resetPasswordRules = [rawToken(body), newPassword()];
-
-export const verifyEmailRules = [rawToken(query)];
+export const resetPasswordRules = [
+  body("token")
+    .exists({ values: "falsy" }).withMessage("Token is required.").bail()
+    .isString().withMessage("Token must be a string.").bail()
+    .trim()
+    .isLength({ min: 1, max: 256 }).withMessage("Token is invalid."),
+  newPassword(),
+];
 
 export const deleteAccountRules = [existingPassword()];

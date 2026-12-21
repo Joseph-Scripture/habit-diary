@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { AppError } from "../lib/app-error.js";
 import { generateToken, hashToken } from "../lib/crypto.js";
+import { passwordErrors } from "../lib/password-policy.js";
 import * as defaultMailer from "../lib/mailer.js";
 import { logger } from "../config/logger.js";
 
@@ -12,8 +13,27 @@ const DUMMY_HASH = "$2a$12$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const invalidToken = (message) =>
   new AppError({ statusCode: 400, code: "invalid_token", message });
 
+const emailTaken = () =>
+  new AppError({ statusCode: 409, code: "email_taken", message: "An account with this email already exists." });
+
 function isUniqueViolation(err) {
   return err?.code === "P2002" || err?.code === "23505";
+}
+
+function normalizeEmail(email) {
+  return String(email).trim().toLowerCase();
+}
+
+function assertStrongPassword(password) {
+  const errors = passwordErrors(password);
+  if (errors.length > 0) {
+    throw new AppError({
+      statusCode: 422,
+      code: "validation_error",
+      message: "The request contains invalid data.",
+      details: { fieldErrors: { password: errors } },
+    });
+  }
 }
 
 export class AuthService {
@@ -26,83 +46,32 @@ export class AuthService {
   // ── Register ──────────────────────────────────────────────────────────────
 
   async register({ email, password, name }) {
-    // Always hash first, whether or not the email is taken, so the response
-    // time does not disclose whether an account already exists.
-    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    assertStrongPassword(password);
+    const normalizedEmail = normalizeEmail(email);
 
-    let user;
+    const existing = await this.authRepo.findUserByEmail(normalizedEmail);
+    if (existing) throw emailTaken();
+
+    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     try {
-      user = await this.authRepo.createUser({ email, name: name || null, passwordHash });
+      // No email verification: the account is active immediately.
+      const user = await this.authRepo.createUser({ email: normalizedEmail, name: name || null, passwordHash });
+      return { user };
     } catch (err) {
-      if (isUniqueViolation(err)) {
-        const existing = await this.authRepo.findUserByEmail(email);
-        if (existing) await this._notifyExistingAccount(existing);
-        return { created: false };
-      }
+      // A concurrent sign-up may have won the race on the unique email index.
+      if (isUniqueViolation(err)) throw emailTaken();
       throw err;
     }
-
-    await this._sendVerificationSafely(user);
-    return { created: true };
-  }
-
-  async _notifyExistingAccount(user) {
-    try {
-      await this.mailer.sendAccountExistsEmail({ env: this.env, to: user.email });
-    } catch (err) {
-      logger.error("Failed to send account-exists email", { userId: user.id, message: err.message });
-    }
-  }
-
-  async _sendVerificationSafely(user) {
-    try {
-      await this._sendVerification(user);
-    } catch (err) {
-      // The token row exists, so the user can request a resend once SMTP recovers.
-      logger.error("Failed to send verification email", { userId: user.id, message: err.message });
-    }
-  }
-
-  async _sendVerification(user) {
-    await this.authRepo.deleteUserEmailVerifications(user.id);
-    const rawToken = generateToken();
-    const tokenHash = hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + this.env.EMAIL_VERIFY_TTL_SECONDS * 1000);
-    await this.authRepo.createEmailVerification({ userId: user.id, tokenHash, expiresAt });
-    await this.mailer.sendVerificationEmail({ env: this.env, to: user.email, token: rawToken });
-  }
-
-  // ── Verify email ──────────────────────────────────────────────────────────
-
-  async verifyEmail(rawToken) {
-    const record = await this.authRepo.findEmailVerification(hashToken(rawToken));
-
-    if (!record || record.expiresAt < new Date()) {
-      throw invalidToken("This verification link is invalid or has expired.");
-    }
-
-    const consumed = await this.authRepo.consumeEmailVerification({
-      id: record.id,
-      userId: record.userId,
-      verifiedAt: new Date(),
-    });
-    if (!consumed) throw invalidToken("This verification link is invalid or has expired.");
-
-    return { message: "Email verified successfully." };
   }
 
   // ── Login ─────────────────────────────────────────────────────────────────
 
   async login({ email, password }) {
-    const user = await this.authRepo.findUserByEmail(email);
+    const user = await this.authRepo.findUserByEmail(normalizeEmail(email));
     const passwordMatch = await bcrypt.compare(password, user?.passwordHash || DUMMY_HASH);
 
     if (!user || !user.passwordHash || !passwordMatch) {
       throw new AppError({ statusCode: 401, code: "invalid_credentials", message: "Invalid email or password." });
-    }
-
-    if (!user.emailVerifiedAt) {
-      throw new AppError({ statusCode: 403, code: "email_not_verified", message: "Please verify your email address before signing in." });
     }
 
     return this._createSession(user.id);
@@ -129,7 +98,7 @@ export class AuthService {
   // ── Forgot password ───────────────────────────────────────────────────────
 
   async forgotPassword(email) {
-    const user = await this.authRepo.findUserByEmail(email);
+    const user = await this.authRepo.findUserByEmail(normalizeEmail(email));
     if (!user) return; // Don't reveal whether email exists
 
     await this.authRepo.deleteUserPasswordResets(user.id);
@@ -148,6 +117,8 @@ export class AuthService {
   // ── Reset password ────────────────────────────────────────────────────────
 
   async resetPassword({ rawToken, newPassword }) {
+    assertStrongPassword(newPassword);
+
     const record = await this.authRepo.findPasswordReset(hashToken(rawToken));
 
     if (!record || record.usedAt || record.expiresAt < new Date()) {
@@ -165,14 +136,6 @@ export class AuthService {
     }
 
     return { message: "Password reset successfully. Please sign in with your new password." };
-  }
-
-  // ── Resend verification ───────────────────────────────────────────────────
-
-  async resendVerification(email) {
-    const user = await this.authRepo.findUserByEmail(email);
-    if (!user || user.emailVerifiedAt) return; // Always 200
-    await this._sendVerificationSafely(user);
   }
 
   // ── Account deletion ──────────────────────────────────────────────────────

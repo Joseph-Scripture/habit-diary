@@ -14,7 +14,7 @@ const definition = {
       "HTTP API for Habit Diary — yearly goals, habits, check-ins and a daily journal.",
       "",
       "### Authentication",
-      "Cookie-based sessions. Use **Register a new account**, verify the email, then call **Sign in and start a session** with *Try it out* — the browser stores the `HttpOnly` session cookie automatically and sends it on subsequent requests. In production the cookie is named `__Host-session_token` and requires HTTPS.",
+      "Cookie-based sessions. **Register a new account** creates an active account immediately (no email verification), then call **Sign in and start a session** with *Try it out* — the browser stores the `HttpOnly` session cookie automatically and sends it on subsequent requests. In production the cookie is named `__Host-session_token` and requires HTTPS.",
       "",
       "State-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) with an `Origin`/`Referer` outside the configured CORS allow-list are rejected with `403 csrf_failed`. Authentication endpoints are rate limited (`429 rate_limited` with `Retry-After`).",
       "",
@@ -27,7 +27,7 @@ const definition = {
     { name: "Health", description: "Service and database connectivity" },
     {
       name: "Auth",
-      description: "Registration, email verification, sessions, password recovery and account deletion",
+      description: "Registration, sessions, password recovery and account deletion",
     },
   ],
   components: {
@@ -87,8 +87,24 @@ const definition = {
         required: ["email", "password"],
         properties: {
           email: { type: "string", format: "email", maxLength: 254, example: "alice@example.com" },
-          password: { type: "string", format: "password", minLength: 8, maxLength: 72, example: "correct horse battery" },
+          password: {
+            type: "string",
+            format: "password",
+            minLength: 8,
+            maxLength: 72,
+            pattern: "^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9\\s]).{8,72}$",
+            description: "At least 8 characters with a lowercase letter, an uppercase letter, a number and a special character.",
+            example: "Correct-Horse-Battery9",
+          },
           name: { type: "string", maxLength: 100, description: "Optional display name.", example: "Alice" },
+        },
+      },
+      RegisterResponse: {
+        type: "object",
+        required: ["message", "user"],
+        properties: {
+          message: { type: "string", example: "Account created successfully. You can now sign in." },
+          user: { $ref: "#/components/schemas/User" },
         },
       },
       EmailRequest: {
@@ -103,7 +119,7 @@ const definition = {
         required: ["email", "password"],
         properties: {
           email: { type: "string", format: "email", maxLength: 254, example: "alice@example.com" },
-          password: { type: "string", format: "password", maxLength: 72, example: "correct horse battery" },
+          password: { type: "string", format: "password", maxLength: 72, example: "Correct-Horse-Battery9" },
         },
       },
       ResetPasswordRequest: {
@@ -111,7 +127,15 @@ const definition = {
         required: ["token", "password"],
         properties: {
           token: { type: "string", minLength: 1, maxLength: 256, description: "Raw token from the reset email link." },
-          password: { type: "string", format: "password", minLength: 8, maxLength: 72 },
+          password: {
+            type: "string",
+            format: "password",
+            minLength: 8,
+            maxLength: 72,
+            pattern: "^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9\\s]).{8,72}$",
+            description: "At least 8 characters with a lowercase letter, an uppercase letter, a number and a special character.",
+            example: "Brand-New-Password7",
+          },
         },
       },
       DeleteAccountRequest: {
@@ -129,7 +153,6 @@ const definition = {
           name: { type: "string", nullable: true },
           timezone: { type: "string", example: "Africa/Douala" },
           locale: { type: "string", enum: ["en", "fr"] },
-          emailVerifiedAt: { type: "string", format: "date-time", nullable: true },
           createdAt: { type: "string", format: "date-time" },
         },
       },
@@ -188,6 +211,15 @@ const definition = {
           "application/json": {
             schema: { $ref: "#/components/schemas/Error" },
             example: { error: { code: "unauthenticated", message: "Authentication required." } },
+          },
+        },
+      },
+      EmailTaken: {
+        description: "An account with this email already exists.",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/Error" },
+            example: { error: { code: "email_taken", message: "An account with this email already exists." } },
           },
         },
       },

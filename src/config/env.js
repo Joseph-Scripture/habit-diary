@@ -99,7 +99,6 @@ export function loadEnv() {
 
   // ── Sessions / tokens ─────────────────────────────────────────────────────
   const sessionLifetime = readInt("SESSION_LIFETIME_SECONDS", 30 * 24 * 60 * 60, { min: 60 });
-  const verifyTtl = readInt("EMAIL_VERIFY_TTL_SECONDS", 24 * 60 * 60, { min: 60 });
   const resetTtl = readInt("PASSWORD_RESET_TTL_SECONDS", 60 * 60, { min: 60 });
   const cleanupInterval = readInt("CLEANUP_INTERVAL_SECONDS", 24 * 60 * 60, { min: 60 });
 
@@ -129,7 +128,6 @@ export function loadEnv() {
     DATABASE_URL: databaseUrl,
     DATABASE_URL_POOLED: raw.DATABASE_URL_POOLED || databaseUrl,
     SESSION_LIFETIME_SECONDS: sessionLifetime,
-    EMAIL_VERIFY_TTL_SECONDS: verifyTtl,
     PASSWORD_RESET_TTL_SECONDS: resetTtl,
     CLEANUP_INTERVAL_SECONDS: cleanupInterval,
     CORS_ORIGINS: corsOrigins,

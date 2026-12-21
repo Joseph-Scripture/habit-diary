@@ -5,7 +5,6 @@ export class FakeAuthRepo {
   constructor() {
     this.users = new Map();
     this.sessions = new Map();
-    this.verifications = new Map();
     this.resets = new Map();
   }
 
@@ -29,7 +28,6 @@ export class FakeAuthRepo {
       email,
       name,
       passwordHash,
-      emailVerifiedAt: null,
       timezone: "Africa/Douala",
       locale: "en",
       createdAt: now,
@@ -50,7 +48,6 @@ export class FakeAuthRepo {
   async deleteUser(id) {
     this.users.delete(id);
     for (const [k, s] of this.sessions) if (s.userId === id) this.sessions.delete(k);
-    for (const [k, v] of this.verifications) if (v.userId === id) this.verifications.delete(k);
     for (const [k, r] of this.resets) if (r.userId === id) this.resets.delete(k);
   }
 
@@ -76,29 +73,6 @@ export class FakeAuthRepo {
 
   async deleteAllUserSessions(userId) {
     for (const [k, s] of this.sessions) if (s.userId === userId) this.sessions.delete(k);
-  }
-
-  async createEmailVerification({ userId, tokenHash, expiresAt }) {
-    const id = randomUUID();
-    const record = { id, userId, tokenHash, expiresAt, createdAt: new Date() };
-    this.verifications.set(id, record);
-    return record;
-  }
-
-  async findEmailVerification(tokenHash) {
-    return [...this.verifications.values()].find((v) => v.tokenHash === tokenHash) || null;
-  }
-
-  async consumeEmailVerification({ id, userId, verifiedAt }) {
-    if (!this.verifications.has(id)) return false;
-    this.verifications.delete(id);
-    const user = this.users.get(userId);
-    if (user) user.emailVerifiedAt = verifiedAt;
-    return true;
-  }
-
-  async deleteUserEmailVerifications(userId) {
-    for (const [k, v] of this.verifications) if (v.userId === userId) this.verifications.delete(k);
   }
 
   async createPasswordReset({ userId, tokenHash, expiresAt }) {
@@ -128,12 +102,10 @@ export class FakeAuthRepo {
 
   async purgeExpired(now) {
     let sessions = 0;
-    let emailVerifications = 0;
     let passwordResets = 0;
     for (const [k, s] of this.sessions) if (s.expiresAt < now) { this.sessions.delete(k); sessions++; }
-    for (const [k, v] of this.verifications) if (v.expiresAt < now) { this.verifications.delete(k); emailVerifications++; }
     for (const [k, r] of this.resets) if (r.expiresAt < now || r.usedAt) { this.resets.delete(k); passwordResets++; }
-    return { sessions, emailVerifications, passwordResets };
+    return { sessions, passwordResets };
   }
 }
 
@@ -141,16 +113,13 @@ export function createFakeMailer() {
   const sent = [];
   return {
     sent,
-    async sendVerificationEmail(args) { sent.push({ type: "verification", ...args }); },
     async sendPasswordResetEmail(args) { sent.push({ type: "password_reset", ...args }); },
-    async sendAccountExistsEmail(args) { sent.push({ type: "account_exists", ...args }); },
   };
 }
 
 export const testEnv = {
   NODE_ENV: "test",
   SESSION_LIFETIME_SECONDS: 3600,
-  EMAIL_VERIFY_TTL_SECONDS: 3600,
   PASSWORD_RESET_TTL_SECONDS: 3600,
   APP_URL: "http://localhost:5173",
   CORS_ORIGINS: ["http://localhost:5173"],

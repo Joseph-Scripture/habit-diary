@@ -5,7 +5,6 @@ export const PUBLIC_USER_SELECT = {
   name: true,
   timezone: true,
   locale: true,
-  emailVerifiedAt: true,
   createdAt: true,
   updatedAt: true,
 };
@@ -68,30 +67,6 @@ export class AuthRepository {
     return this.db.session.deleteMany({ where: { userId } });
   }
 
-  // ── Email verification ───────────────────────────────────────────────────
-
-  createEmailVerification({ userId, tokenHash, expiresAt }) {
-    return this.db.emailVerification.create({ data: { userId, tokenHash, expiresAt } });
-  }
-
-  findEmailVerification(tokenHash) {
-    return this.db.emailVerification.findUnique({ where: { tokenHash } });
-  }
-
-  // Single-use, atomic: only one concurrent caller can consume the token.
-  consumeEmailVerification({ id, userId, verifiedAt }) {
-    return this.db.$transaction(async (tx) => {
-      const consumed = await tx.emailVerification.deleteMany({ where: { id } });
-      if (consumed.count !== 1) return false;
-      await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: verifiedAt } });
-      return true;
-    });
-  }
-
-  deleteUserEmailVerifications(userId) {
-    return this.db.emailVerification.deleteMany({ where: { userId } });
-  }
-
   // ── Password reset ───────────────────────────────────────────────────────
 
   createPasswordReset({ userId, tokenHash, expiresAt }) {
@@ -124,16 +99,14 @@ export class AuthRepository {
   // ── Maintenance ──────────────────────────────────────────────────────────
 
   async purgeExpired(now = new Date()) {
-    const [sessions, emailVerifications, passwordResets] = await this.db.$transaction([
+    const [sessions, passwordResets] = await this.db.$transaction([
       this.db.session.deleteMany({ where: { expiresAt: { lt: now } } }),
-      this.db.emailVerification.deleteMany({ where: { expiresAt: { lt: now } } }),
       this.db.passwordReset.deleteMany({
         where: { OR: [{ expiresAt: { lt: now } }, { usedAt: { not: null } }] },
       }),
     ]);
     return {
       sessions: sessions.count,
-      emailVerifications: emailVerifications.count,
       passwordResets: passwordResets.count,
     };
   }

@@ -48,52 +48,21 @@ export function formatTtl(seconds) {
   return `${seconds} seconds`;
 }
 
-function linkFor(env, path, token) {
-  return `${env.APP_URL}${path}?token=${encodeURIComponent(token)}`;
-}
-
-async function sendMail(env, message) {
-  const transporter = await getTransporter(env);
-  const info = await transporter.sendMail({ from: env.EMAIL_FROM, ...message });
-  const previewUrl = nodemailer.getTestMessageUrl(info);
-  if (previewUrl) logger.info("Email preview available", { url: previewUrl });
-  return info;
-}
-
 // Email links point at the web client (APP_URL); the client reads `token`
 // from the query string and calls the API over POST.
-
-export async function sendVerificationEmail({ env, to, token }) {
-  const link = linkFor(env, "/verify-email", token);
-  const ttl = formatTtl(env.EMAIL_VERIFY_TTL_SECONDS);
-
-  await sendMail(env, {
-    to,
-    subject: "Verify your Habit Diary email",
-    text: `Click the link below to verify your email address. It expires in ${ttl}.\n\n${link}`,
-    html: `<p>Click the link below to verify your email address. It expires in ${ttl}.</p><p><a href="${link}">${link}</a></p>`,
-  });
-}
-
 export async function sendPasswordResetEmail({ env, to, token }) {
-  const link = linkFor(env, "/reset-password", token);
+  const link = `${env.APP_URL}/reset-password?token=${encodeURIComponent(token)}`;
   const ttl = formatTtl(env.PASSWORD_RESET_TTL_SECONDS);
 
-  await sendMail(env, {
+  const transporter = await getTransporter(env);
+  const info = await transporter.sendMail({
+    from: env.EMAIL_FROM,
     to,
     subject: "Reset your Habit Diary password",
     text: `Click the link below to reset your password. It expires in ${ttl}.\n\n${link}\n\nIf you didn't request this, ignore this email.`,
     html: `<p>Click the link below to reset your password. It expires in ${ttl}.</p><p><a href="${link}">${link}</a></p><p>If you didn't request this, ignore this email.</p>`,
   });
-}
 
-export async function sendAccountExistsEmail({ env, to }) {
-  const link = `${env.APP_URL}/forgot-password`;
-
-  await sendMail(env, {
-    to,
-    subject: "Someone tried to sign up for Habit Diary",
-    text: `Someone tried to create a Habit Diary account with this email address.\n\nIf this was you, sign in instead, or reset your password: ${link}\n\nIf this wasn't you, you can ignore this email.`,
-    html: `<p>Someone tried to create a Habit Diary account with this email address.</p><p>If this was you, sign in instead, or <a href="${link}">reset your password</a>.</p><p>If this wasn't you, you can ignore this email.</p>`,
-  });
+  const previewUrl = nodemailer.getTestMessageUrl(info);
+  if (previewUrl) logger.info("Email preview available", { url: previewUrl });
 }
