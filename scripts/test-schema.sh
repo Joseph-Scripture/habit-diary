@@ -125,8 +125,9 @@ run_val "all expected indexes exist" \
      'milestones_goal_id_idx', 'habits_goal_id_idx', 'habits_milestone_id_goal_id_idx',
      'tasks_goal_id_idx', 'tasks_milestone_id_goal_id_idx',
      'ai_requests_user_id_created_at_idx', 'ai_requests_user_id_kind_created_at_idx',
-     'password_resets_user_id_idx', 'password_resets_expires_at_idx')" \
-  "12"
+     'password_resets_user_id_idx', 'password_resets_expires_at_idx',
+     'habit_months_habit_id_idx')" \
+  "13"
 
 # --- goals & milestones -----------------------------------------------------
 run_ok "seed goals and milestones" \
@@ -144,6 +145,12 @@ run_err "goal year above range" \
 run_err "blank milestone title" \
   "INSERT INTO milestones (goal_id, title) VALUES (1, '')" \
   "milestones_title_not_blank"
+run_ok "milestone can store a description" \
+  "UPDATE milestones SET description = 'One book a month' WHERE id = 2"
+run_val "milestone description persisted" \
+  "SELECT description FROM milestones WHERE id = 2" "One book a month"
+run_val "goals default to non-default" \
+  "SELECT bool_and(NOT is_default) FROM goals WHERE id IN (1, 2)" "t"
 
 # --- habits & schedules -----------------------------------------------------
 run_ok "habit + initial schedule created atomically (measurable)" \
@@ -173,6 +180,28 @@ run_err "task linked to a milestone of another goal" \
 run_err "blank habit title" \
   "INSERT INTO habits (goal_id, title) VALUES (1, ' ')" \
   "habits_title_not_blank"
+
+# --- per-habit monthly plans ------------------------------------------------
+run_ok "habit monthly plan entries with descriptions" \
+  "INSERT INTO habit_months (habit_id, month, description) VALUES
+     (10, '2026-12-01', 'Build the routine'),
+     (10, '2027-01-01', 'Run 5k three times a week')"
+run_err "duplicate month for a habit is rejected" \
+  "INSERT INTO habit_months (habit_id, month, description) VALUES (10, '2026-12-01', 'Duplicate')" \
+  "habit_months_habit_id_month_key"
+run_err "monthly entry month must be the first of a month" \
+  "INSERT INTO habit_months (habit_id, month, description) VALUES (11, '2026-12-02', 'Bad month')" \
+  "habit_months_month_first_day"
+run_err "blank monthly description" \
+  "INSERT INTO habit_months (habit_id, month, description) VALUES (11, '2026-12-01', '   ')" \
+  "habit_months_description_not_blank"
+run_err "monthly description over 2000 chars" \
+  "INSERT INTO habit_months (habit_id, month, description) VALUES (11, '2026-12-01', repeat('x', 2001))" \
+  "habit_months_description_length"
+run_ok "monthly entry can be completed" \
+  "UPDATE habit_months SET completed_at = now() WHERE habit_id = 10 AND month = '2026-12-01'"
+run_val "completed_at can be cleared again" \
+  "UPDATE habit_months SET completed_at = NULL WHERE habit_id = 10 AND month = '2026-12-01' RETURNING completed_at IS NULL" "t"
 
 run_ok "new schedule version (same unit, new target/rate)" \
   "INSERT INTO habit_schedules (habit_id, effective_from, times_per_week, unit, target_amount, skips_per_month)
@@ -317,9 +346,10 @@ run_val "children survive and are unlinked (milestone_id IS NULL)" \
 
 # --- goal / user deletion cascades ------------------------------------------
 run_ok "delete goal 1" "DELETE FROM goals WHERE id = 1"
-run_val "deleting a goal cascades to habits, schedules, check-ins, tasks, milestones" \
+run_val "deleting a goal cascades to habits, schedules, check-ins, monthly plans, tasks, milestones" \
   "SELECT (SELECT count(*) FROM habits WHERE goal_id = 1)
         + (SELECT count(*) FROM habit_schedules WHERE habit_id IN (10, 11, 13))
+        + (SELECT count(*) FROM habit_months WHERE habit_id IN (10, 11, 13))
         + (SELECT count(*) FROM check_ins WHERE habit_id IN (10, 11, 13))
         + (SELECT count(*) FROM tasks WHERE goal_id = 1)
         + (SELECT count(*) FROM milestones WHERE goal_id = 1)" "0"

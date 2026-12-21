@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import bcrypt from "bcryptjs";
 import { createApp } from "../src/app.js";
 import { FakeAuthRepo, createFakeMailer, testEnv, stubDb } from "./helpers/fake-auth-repo.js";
+import { FakeHabitRepo } from "./helpers/fake-habit-repo.js";
+import { appDay } from "../src/lib/diary-day.js";
+import { addMonths, monthStartOf } from "../src/lib/date-only.js";
 
 const PASSWORD = "Correct-Horse-9";
 
 async function start(overrides = {}) {
   const repo = overrides.repo || new FakeAuthRepo();
+  const habitRepo = overrides.habitRepo || new FakeHabitRepo();
   const mailer = overrides.mailer || createFakeMailer();
   const env = { ...testEnv, ...(overrides.env || {}) };
   const app = createApp({
@@ -16,6 +20,7 @@ async function start(overrides = {}) {
     corsOrigins: env.CORS_ORIGINS,
     mailer,
     authRepository: repo,
+    habitRepository: habitRepo,
   });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -24,6 +29,7 @@ async function start(overrides = {}) {
   return {
     base,
     repo,
+    habitRepo,
     mailer,
     env,
     close: () => new Promise((resolve) => server.close(resolve)),
@@ -51,6 +57,262 @@ async function registerAndLogin(base, email = "alice@example.com", password = PA
   const rawCookie = login.res.headers.getSetCookie().find((c) => c.startsWith("session_token="));
   return { login, cookie: rawCookie?.split(";")[0], rawCookie };
 }
+
+async function loginAs(base, email) {
+  const login = await request(base, "/v1/auth/login", { body: { email, password: PASSWORD } });
+  const raw = login.res.headers.getSetCookie().find((c) => c.startsWith("session_token="));
+  return raw?.split(";")[0];
+}
+
+test("habits API lists active habits, creates a habit with monthly plan and updates progress", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  // Authentication is required on every habits route.
+  assert.equal((await request(app.base, "/v1/habits", { method: "GET" })).res.status, 401);
+  assert.equal((await request(app.base, "/v1/habits", { body: { title: "x", months: [{ description: "y" }] } })).res.status, 401);
+  assert.equal((await request(app.base, "/v1/habits/1", { method: "GET" })).res.status, 401);
+  assert.equal((await request(app.base, "/v1/habits/1/months/1", {
+    method: "PATCH",
+    body: { completed: true },
+  })).res.status, 401);
+
+  const { cookie } = await registerAndLogin(app.base);
+  const empty = await request(app.base, "/v1/habits", { method: "GET", cookie });
+  assert.equal(empty.res.status, 200);
+  assert.deepEqual(empty.data, { habits: [] });
+
+  const today = appDay(new Date(), "Africa/Douala");
+  const year = Number(today.slice(0, 4));
+  const firstMonth = monthStartOf(today);
+
+  const created = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: {
+      title: "  Morning run  ",
+      schedule: { timesPerWeek: 3, unit: "km", targetAmount: 5, skipsPerMonth: 1 },
+      months: [
+        { description: " Build the routine " },
+        { description: "Run 5 km three times a week" },
+        { description: "Complete a 10 km run" },
+      ],
+      archivedAt: "2020-01-01T00:00:00.000Z",
+    },
+  });
+  assert.equal(created.res.status, 201);
+  const habit = created.data.habit;
+  assert.equal(habit.title, "Morning run");
+  assert.equal(habit.goal.title, `My ${year} habits`);
+  assert.equal(habit.goal.year, year);
+  assert.equal(habit.currentSchedule.effectiveFrom, today);
+  assert.equal(habit.currentSchedule.timesPerWeek, 3);
+  assert.equal(habit.currentSchedule.unit, "km");
+  assert.equal(habit.currentSchedule.targetAmount, 5);
+  assert.equal(habit.currentSchedule.skipsPerMonth, 1);
+  assert.equal(habit.currentSchedule.paused, false);
+  assert.equal(habit.archivedAt, null);
+  assert.deepEqual(habit.months.map((m) => m.month), [
+    firstMonth,
+    addMonths(firstMonth, 1),
+    addMonths(firstMonth, 2),
+  ]);
+  assert.deepEqual(habit.months.map((m) => m.description), [
+    "Build the routine",
+    "Run 5 km three times a week",
+    "Complete a 10 km run",
+  ]);
+  assert.equal(habit.months.every((m) => m.completedAt === null), true);
+  assert.equal(created.data.passwordHash, undefined);
+
+  // The active list returns the new habit (default goal reused for a second habit).
+  const second = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { title: "Evening walk", months: [{ description: "Walk after dinner" }] },
+  });
+  assert.equal(second.res.status, 201);
+  assert.equal(second.data.habit.goalId, habit.goalId);
+  assert.equal(second.data.habit.currentSchedule.timesPerWeek, 7);
+  assert.equal(second.data.habit.currentSchedule.unit, null);
+
+  const list = await request(app.base, "/v1/habits", { method: "GET", cookie });
+  assert.equal(list.res.status, 200);
+  assert.deepEqual(list.data.habits.map((h) => h.title), ["Morning run", "Evening walk"]);
+  assert.equal(list.data.habits[0].months.length, 3);
+
+  // Complete and edit a monthly entry.
+  const monthId = habit.months[0].id;
+  const monthPatch = await request(app.base, `/v1/habits/${habit.id}/months/${monthId}`, {
+    method: "PATCH",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { description: "  Build a steady routine  ", completed: true },
+  });
+  assert.equal(monthPatch.res.status, 200);
+  assert.equal(monthPatch.data.month.description, "Build a steady routine");
+  assert.ok(monthPatch.data.month.completedAt);
+
+  const detail = await request(app.base, `/v1/habits/${habit.id}`, { method: "GET", cookie });
+  assert.equal(detail.res.status, 200);
+  assert.equal(detail.data.habit.months[0].description, "Build a steady routine");
+  assert.ok(detail.data.habit.months[0].completedAt);
+  assert.equal(detail.data.habit.schedules.length, 1);
+  assert.equal(detail.data.habit.schedules[0].effectiveFrom, today);
+  assert.equal(detail.data.habit.goal.id, habit.goalId);
+
+  // Archive hides from the active list; includeArchived brings it back.
+  const archived = await request(app.base, `/v1/habits/${habit.id}`, {
+    method: "PATCH",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { archived: true },
+  });
+  assert.equal(archived.res.status, 200);
+  assert.ok(archived.data.habit.archivedAt);
+  const activeAfterArchive = await request(app.base, "/v1/habits", { method: "GET", cookie });
+  assert.deepEqual(activeAfterArchive.data.habits.map((h) => h.title), ["Evening walk"]);
+  const all = await request(app.base, "/v1/habits?includeArchived=true", { method: "GET", cookie });
+  assert.deepEqual(all.data.habits.map((h) => h.title), ["Morning run", "Evening walk"]);
+
+  const unarchived = await request(app.base, `/v1/habits/${habit.id}`, {
+    method: "PATCH",
+    cookie,
+    headers: { origin: ORIGIN },
+    body: { archived: false, title: "Morning run 2" },
+  });
+  assert.equal(unarchived.data.habit.archivedAt, null);
+  assert.equal(unarchived.data.habit.title, "Morning run 2");
+
+  // Delete removes the habit; a second delete is 404.
+  const removed = await request(app.base, `/v1/habits/${habit.id}`, {
+    method: "DELETE",
+    cookie,
+    headers: { origin: ORIGIN },
+  });
+  assert.equal(removed.res.status, 200);
+  assert.equal(removed.data.message, "Habit deleted.");
+  assert.equal((await request(app.base, `/v1/habits/${habit.id}`, { method: "GET", cookie })).res.status, 404);
+});
+
+test("habits API validates input, blocks CSRF and prevents cross-account access", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  await request(app.base, "/v1/auth/register", {
+    body: { email: "alice@example.com", password: PASSWORD },
+  });
+  await request(app.base, "/v1/auth/register", {
+    body: { email: "bob@example.com", password: PASSWORD },
+  });
+  const aliceCookie = await loginAs(app.base, "alice@example.com");
+  const bobCookie = await loginAs(app.base, "bob@example.com");
+
+  const valid = { title: "Run", months: [{ description: "First" }] };
+  const invalidCases = [
+    [{ title: "Run" }, "months"],
+    [{ title: "Run", months: [] }, "months"],
+    [{ title: "Run", months: Array.from({ length: 13 }, () => ({ description: "x" })) }, "months"],
+    [{ title: "Run", months: [{ description: "   " }] }, "months[0].description"],
+    [{ title: "Run", months: [{ description: "x".repeat(2001) }] }, "months[0].description"],
+    [{ title: "   ", months: [{ description: "x" }] }, "title"],
+    [{ ...valid, schedule: { timesPerWeek: 8 } }, "schedule.timesPerWeek"],
+    [{ ...valid, schedule: { unit: "km" } }, "schedule.targetAmount"],
+    [{ ...valid, schedule: { targetAmount: 5 } }, "schedule.unit"],
+    [{ ...valid, schedule: { unit: "km", targetAmount: 1.234 } }, "schedule.targetAmount"],
+    [{ ...valid, schedule: { paused: "maybe" } }, "schedule.paused"],
+    [{ ...valid, schedule: { effectiveFrom: "2026-02-30" } }, "schedule.effectiveFrom"],
+    [{ ...valid, milestoneId: 1 }, "milestoneId"],
+  ];
+
+  for (const [body, field] of invalidCases) {
+    const res = await request(app.base, "/v1/habits", {
+      method: "POST",
+      cookie: aliceCookie,
+      headers: { origin: ORIGIN },
+      body,
+    });
+    assert.equal(res.res.status, 422, `expected 422 for ${JSON.stringify(body)}`);
+    assert.equal(res.data.error.code, "validation_error");
+    assert.ok(Array.isArray(res.data.error.details?.fieldErrors?.[field]), `missing fieldErrors.${field} in ${JSON.stringify(res.data)}`);
+  }
+  assert.equal((await request(app.base, "/v1/habits", { method: "GET", cookie: aliceCookie })).data.habits.length, 0);
+
+  // Missing goal is a 404, not a validation error.
+  const missingGoal = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: { origin: ORIGIN },
+    body: { ...valid, goalId: 9999 },
+  });
+  assert.equal(missingGoal.res.status, 404);
+  assert.equal(missingGoal.data.error.code, "not_found");
+
+  // Cross-origin writes are rejected as CSRF and create nothing.
+  const csrf = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: { origin: "http://evil.example" },
+    body: valid,
+  });
+  assert.equal(csrf.res.status, 403);
+  assert.equal(csrf.data.error.code, "csrf_failed");
+
+  const created = await request(app.base, "/v1/habits", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: { origin: ORIGIN },
+    body: { ...valid, months: [{ description: "First" }, { description: "Second" }] },
+  });
+  assert.equal(created.res.status, 201);
+  const habit = created.data.habit;
+
+  // Bob cannot read, edit, complete, archive or delete Alice's habit.
+  const bobGet = await request(app.base, `/v1/habits/${habit.id}`, { method: "GET", cookie: bobCookie });
+  assert.equal(bobGet.res.status, 404);
+  const bobPatch = await request(app.base, `/v1/habits/${habit.id}`, {
+    method: "PATCH",
+    cookie: bobCookie,
+    headers: { origin: ORIGIN },
+    body: { title: "Stolen" },
+  });
+  assert.equal(bobPatch.res.status, 404);
+  const bobMonth = await request(app.base, `/v1/habits/${habit.id}/months/${habit.months[0].id}`, {
+    method: "PATCH",
+    cookie: bobCookie,
+    headers: { origin: ORIGIN },
+    body: { completed: true },
+  });
+  assert.equal(bobMonth.res.status, 404);
+  const bobDelete = await request(app.base, `/v1/habits/${habit.id}`, {
+    method: "DELETE",
+    cookie: bobCookie,
+    headers: { origin: ORIGIN },
+  });
+  assert.equal(bobDelete.res.status, 404);
+  assert.deepEqual((await request(app.base, "/v1/habits", { method: "GET", cookie: bobCookie })).data.habits, []);
+  assert.equal((await request(app.base, `/v1/habits/${habit.id}`, { method: "GET", cookie: aliceCookie })).data.habit.title, "Run");
+
+  // Month update validation and unknown month.
+  for (const body of [{}, { description: "   " }, { completed: "maybe" }]) {
+    const res = await request(app.base, `/v1/habits/${habit.id}/months/${habit.months[0].id}`, {
+      method: "PATCH",
+      cookie: aliceCookie,
+      headers: { origin: ORIGIN },
+      body,
+    });
+    assert.equal(res.res.status, 422, `expected 422 for ${JSON.stringify(body)}`);
+  }
+  const badMonth = await request(app.base, `/v1/habits/${habit.id}/months/99999`, {
+    method: "PATCH",
+    cookie: aliceCookie,
+    headers: { origin: ORIGIN },
+    body: { completed: true },
+  });
+  assert.equal(badMonth.res.status, 404);
+});
 
 const ORIGIN = "http://localhost:5173";
 
@@ -527,7 +789,7 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
   const spec = specRes.data;
   assert.equal(spec.openapi, "3.0.3");
   assert.equal(spec.info.title, "Habit Diary API");
-  assert.deepEqual(spec.tags.map((tag) => tag.name), ["Health", "Auth", "Profile"]);
+  assert.deepEqual(spec.tags.map((tag) => tag.name), ["Health", "Auth", "Profile", "Habits"]);
 
   const expected = {
     "get /healthz": "Check API and database health",
@@ -540,6 +802,12 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "delete /v1/auth/account": "Delete the signed-in user's account",
     "get /v1/me": "Get the signed-in user's profile and preferences",
     "patch /v1/me": "Update profile and preferences",
+    "get /v1/habits": "List the signed-in user's active habits",
+    "post /v1/habits": "Create a habit with its first schedule and monthly plan",
+    "get /v1/habits/{id}": "Get a habit with its schedule and monthly plan",
+    "patch /v1/habits/{id}": "Update, archive or unarchive a habit",
+    "delete /v1/habits/{id}": "Delete a habit and its history",
+    "patch /v1/habits/{habitId}/months/{monthId}": "Update or complete a monthly plan entry",
   };
 
   const documented = {};
@@ -564,6 +832,25 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
   assert.deepEqual(spec.paths["/v1/auth/account"].delete.security, [{ sessionCookie: [] }]);
   assert.deepEqual(spec.paths["/v1/me"].get.security, [{ sessionCookie: [] }]);
   assert.deepEqual(spec.paths["/v1/me"].patch.security, [{ sessionCookie: [] }]);
+  for (const [path, method] of [
+    ["/v1/habits", "get"],
+    ["/v1/habits", "post"],
+    ["/v1/habits/{id}", "get"],
+    ["/v1/habits/{id}", "patch"],
+    ["/v1/habits/{id}", "delete"],
+    ["/v1/habits/{habitId}/months/{monthId}", "patch"],
+  ]) {
+    assert.deepEqual(spec.paths[path][method].security, [{ sessionCookie: [] }]);
+  }
+  const createHabitSchema = spec.components.schemas.CreateHabitRequest;
+  assert.equal(createHabitSchema.required.includes("months"), true);
+  assert.equal(createHabitSchema.properties.months.minItems, 1);
+  assert.equal(createHabitSchema.properties.months.maxItems, 12);
+  assert.ok(spec.components.schemas.Habit.properties.goal);
+  assert.ok(spec.components.schemas.Habit.properties.months);
+  assert.ok(spec.components.schemas.Habit.properties.milestone);
+  assert.ok(spec.components.schemas.HabitMonth.properties.description);
+  assert.equal(spec.components.schemas.UpdateHabitMonthRequest.minProperties, 1);
   assert.equal(spec.components.securitySchemes.sessionCookie.in, "cookie");
 
   // Profile update documents at least one optional field.

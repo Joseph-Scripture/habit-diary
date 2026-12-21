@@ -8,17 +8,19 @@ This repository contains:
 
 - the **Node.js + Express HTTP API** (plain JavaScript, ESM): routing, health
   check, email+password authentication with strong password rules, profile and
-  preference management, request validation with `express-validator`, rate
-  limiting, security headers, CSRF protection, structured logging, a central
-  error boundary and interactive Swagger UI docs generated from the route
-  annotations;
+  preference management, habits with per-habit monthly plans, request validation
+  with `express-validator`, rate limiting, security headers, CSRF protection,
+  structured logging, a central error boundary and interactive Swagger UI docs
+  generated from the route annotations;
 - the **PostgreSQL data layer** (Prisma 7 schema and hand-written migrations,
   including constraints and triggers that Prisma cannot express);
 - the **software specification** ([`docs/Habit_Diary_Software_Specification.pdf`](docs/Habit_Diary_Software_Specification.pdf)).
 
-So far authentication, profile/preferences and the health check are
-implemented. The `/v1` route group is mounted and ready for goals, milestones,
-habits, check-ins, journal and AI routes.
+So far authentication, profile/preferences, habits (creation with first
+schedule and per-habit monthly plan, active listing, detail, monthly progress,
+archive/unarchive and deletion) and the health check are implemented. The
+`/v1` route group is mounted and ready for goals, milestones, check-ins, journal
+and AI routes.
 
 ## Stack
 
@@ -56,7 +58,7 @@ the standard error envelope if PostgreSQL is unreachable.
 | `npm run dev` | Start the API with `node --watch` |
 | `npm start` | Start the API |
 | `npm test` | Run unit + HTTP tests (`node --test tests/*.test.js`); needs no database or SMTP |
-| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 78 invariant checks |
+| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 88 invariant checks |
 | `npm run db:generate` | `prisma generate` |
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:deploy` | `prisma migrate deploy` |
@@ -102,6 +104,7 @@ src/
 │   └── logger.js               # structured JSON logger + redaction
 ├── controllers/                # HTTP adapters: read request, call service, send reply
 │   ├── auth.controller.js
+│   ├── habit.controller.js
 │   ├── health.controller.js
 │   └── profile.controller.js
 ├── db/prisma.js                # PrismaClient singleton using the pg driver adapter
@@ -110,6 +113,7 @@ src/
 ├── lib/
 │   ├── app-error.js            # typed operational errors
 │   ├── crypto.js               # random token + SHA-256 hashing
+│   ├── date-only.js            # YYYY-MM-DD validation/conversion + month arithmetic
 │   ├── diary-day.js            # appDay(instant, timezone): 03:00 rollover rule
 │   ├── http-errors.js          # body-parser errors -> AppError (400/413/415)
 │   ├── mailer.js               # SMTP / Ethereal transport + password reset template
@@ -124,13 +128,16 @@ src/
 │   └── validate.js             # express-validator chains + 422 formatter
 ├── repositories/               # all Prisma queries
 │   ├── auth.repository.js
+│   ├── habit.repository.js
 │   └── health.repository.js
 ├── routes/
 │   ├── v1/index.js
 │   ├── v1/auth.routes.js
+│   ├── v1/habits.routes.js     # habits + monthly plans (/v1/habits)
 │   └── v1/me.routes.js         # profile & preferences (/v1/me)
 └── services/                   # business rules and orchestration
     ├── auth.service.js
+    ├── habit.service.js
     ├── health.service.js
     └── profile.service.js
 
@@ -140,8 +147,10 @@ scripts/
 
 tests/
 ├── helpers/fake-auth-repo.js   # in-memory repository, fake mailer, stub DB
+├── helpers/fake-habit-repo.js  # in-memory goals/habits/schedules/monthly plans
 ├── auth.service.test.js        # auth service tests
 ├── diary-day.test.js           # 03:00 rollover boundary + DST tests
+├── habit.service.test.js       # habit + monthly plan validation/service tests
 ├── http.test.js                # HTTP behaviour over real fetch()
 └── profile.service.test.js     # profile validation/update tests
 ```
@@ -150,9 +159,9 @@ Request flow: `route -> controller -> service -> repository -> Prisma -> Postgre
 Controllers never query Prisma; services never touch Express request/response
 objects except through plain arguments; repositories hold every Prisma query.
 
-`createApp({ db, env, corsOrigins, mailer, authRepository })` returns an Express
-app without listening. Tests inject an in-memory repository and fake mailer;
-`server.js` is the only place that calls `listen()`.
+`createApp({ db, env, corsOrigins, mailer, authRepository, habitRepository })`
+returns an Express app without listening. Tests inject in-memory repositories
+and a fake mailer; `server.js` is the only place that calls `listen()`.
 
 ## API documentation (Swagger UI)
 
@@ -160,15 +169,17 @@ With the server running, open **http://localhost:3000/docs** for the interactive
 Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
 
 - The spec is assembled by `swagger-jsdoc` from `@openapi` annotations in
-  `src/app.js` (health) and `src/routes/v1/*.js` (auth, profile), merged with
-  reusable components in `src/docs/swagger.js`.
+  `src/app.js` (health) and `src/routes/v1/*.js` (auth, profile, habits), merged
+  with reusable components in `src/docs/swagger.js`.
 - Every mounted endpoint is listed with a descriptive summary, operation id, tag
   and documented responses/errors: **Health** (`GET /healthz`), **Auth**
   (`POST /v1/auth/register`, `POST /v1/auth/login`,
   `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password`,
   `POST /v1/auth/logout`, `POST /v1/auth/logout-all`, `GET /v1/auth/me`,
-  `DELETE /v1/auth/account`) and **Profile** (`GET /v1/me`,
-  `PATCH /v1/me`).
+  `DELETE /v1/auth/account`), **Profile** (`GET /v1/me`, `PATCH /v1/me`) and
+  **Habits** (`GET /v1/habits`, `POST /v1/habits`, `GET /v1/habits/{id}`,
+  `PATCH /v1/habits/{id}`, `DELETE /v1/habits/{id}`,
+  `PATCH /v1/habits/{habitId}/months/{monthId}`).
 - Cookie auth is declared as the `sessionCookie` API-key scheme (`in: cookie`).
   In a browser, sign in through **Sign in and start a session** with *Try it
   out*; the browser stores the `HttpOnly` cookie and sends it automatically on
@@ -301,6 +312,66 @@ and `Etc/UTC`) and throws `RangeError` for an invalid timezone/instant.
 `GET /v1/auth/me` remains available as the auth-scoped read of the same public
 fields.
 
+## Habits API (`/v1/habits`)
+
+All routes require a valid session cookie. Every query is scoped to the
+signed-in user; another account's habit, monthly entry or goal returns `404`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/habits` | Active habits (not archived and not under an archived goal), oldest first. Paused habits are still active and included. Returns `{ "habits": [...] }`; an empty array is the client's signal to show the onboarding/empty state. `?includeArchived=true` also returns archived habits and habits under archived goals. |
+| POST | `/habits` | Creates a habit, its first schedule and its monthly plan atomically. Returns `201` with `{ "habit": {...} }`. |
+| GET | `/habits/:id` | Habit detail with goal, linked milestone (including `description`), full schedule-version history and monthly plan entries. |
+| PATCH | `/habits/:id` | Updates `title` and/or `archived` (at least one required). Archiving hides the habit from the active list; unarchiving clears it. |
+| DELETE | `/habits/:id` | Permanently deletes the habit; schedules, monthly entries and check-ins cascade. Returns `{ "message": "Habit deleted." }`. |
+| PATCH | `/habits/:habitId/months/:monthId` | Updates one monthly entry's `description` and/or toggles `completed` (at least one required). `completed: true` sets `completedAt` if empty, preserving an existing timestamp; `false` clears it. |
+
+### Creating a habit with a monthly plan
+
+```json
+{
+  "title": "Morning run",
+  "schedule": {
+    "effectiveFrom": "2026-12-21",
+    "timesPerWeek": 3,
+    "unit": "km",
+    "targetAmount": 5,
+    "skipsPerMonth": 2
+  },
+  "months": [
+    { "description": "Build the routine" },
+    { "description": "Run 5 km three times a week" },
+    { "description": "Complete a 10 km run" }
+  ]
+}
+```
+
+- **`months`** is required, 1–12 entries (the user's chosen plan length). Each
+  entry needs a non-blank `description` (trimmed, max 2,000 chars). The server
+  assigns consecutive calendar months starting at the user's current diary
+  month (03:00 local rollover); a 1st-of-month `date` is stored in
+  `habit_months`. Entries are completed individually later.
+- **`goalId`** is optional. The database still requires every habit to belong
+  to a goal, so when omitted the API reuses/creates a hidden default goal for
+  the current diary year (`My 2026 habits`, `goals.is_default = true`). If
+  supplied, the goal must belong to the user and not be archived. `milestoneId`
+  requires `goalId` and must belong to that same goal; goal milestones now have
+  an optional `description`.
+- **`schedule`** is optional and defaults to starting on the user's current
+  diary day, `timesPerWeek = 7`, `skipsPerMonth = 2`, `paused = false`, yes/no
+  habit. `effectiveFrom` is date-only `YYYY-MM-DD` and cannot be in the future.
+  Provide both `unit` (≤ 40 chars) and positive `targetAmount` (≤ 2 decimals)
+  for a measurable habit, or neither for a yes/no habit.
+- **Active-habit check:** on login/signup the client calls `GET /v1/habits`;
+  when `habits` is non-empty it displays them, and the separate create-habit
+  page (reached from the header) submits `POST /v1/habits`.
+- **Monthly entry shape:** `{ id, month: "YYYY-MM-DD", description, completedAt,
+  createdAt, updatedAt }`. Habit responses also include `goal`, `milestone`,
+  `currentSchedule` and `months` (plus `schedules` in detail responses).
+- **AI toggle (later):** the same monthly-entry shape can be produced as
+  proposals by an AI endpoint; nothing is saved until the client submits the
+  normal create/update endpoints.
+
 ## Maintenance
 
 Expired sessions and password resets (and used reset tokens) are purged
@@ -332,9 +403,11 @@ Rules enforced by the database (see the migration for exact definitions):
 | Password reset token hashes are unique and expire after creation | CHECK + unique constraints |
 | Session token is 64 lowercase hex chars, `expires_at > created_at` | `sessions` CHECK constraints |
 | Goal year ∈ 2026–2100; titles, journal bodies, AI kinds not blank | CHECK constraints |
+| Per-habit monthly plan: unique `(habit_id, month)`, `month` is the first of a month, description non-blank and ≤ 2,000 chars | `habit_months` CHECKs + unique key |
+| `milestones.description` optional text; `goals.is_default` marks the hidden per-year default goal | migration `3_habit_months_and_milestone_description` |
 | Habit/task milestone must belong to the same goal | composite FK `(milestone_id, goal_id)` |
 | Deleting a milestone unlinks habits/tasks | `milestones_unlink_children` trigger |
-| Deleting a goal/user cascades (goals, milestones, habits, schedules, check-ins, tasks, journal, AI requests, sessions, password resets) | FK `ON DELETE CASCADE` |
+| Deleting a goal/user/habit cascades (goals, milestones, habits, schedules, habit months, check-ins, tasks, journal, AI requests, sessions, password resets) | FK `ON DELETE CASCADE` |
 | Habit starts at `MIN(habit_schedules.effective_from)` and always has ≥ 1 schedule | deferred triggers |
 | Measurable vs yes/no schedule rules; `unit` immutable per habit | CHECK constraints + `habit_schedules_validate` trigger |
 | Check-in day within habit start and the user's current diary day; amount rules; skip budget per calendar month | `check_ins_validate` + deferred `check_ins_enforce_skip_budget` triggers |
@@ -357,19 +430,25 @@ in the past, AI caps/retention, and validation of user input lengths.
   login/logout, single-use atomic password reset with session revocation,
   account deletion, profile/preferences read and `PATCH /v1/me` (including
   timezone validation against `pg_timezone_names`, read-only email, name
-  clearing and per-account isolation), `appDay()` 03:00/DST boundary tests,
-  `express-validator` sanitization, malformed JSON / oversized body / wrong
-  content type mapping, CSRF and CORS behaviour, production `__Host-` cookie +
-  HSTS, and login rate limiting. No `.env`, database or SMTP is needed. It also asserts that every mounted route appears
+  clearing and per-account isolation), habits (active listing after login,
+  atomic creation with default/explicit goal, first schedule and 1–12 monthly
+  descriptions, 03:00 diary-month rollover, monthly completion/editing,
+  archive/unarchive, deletion, CSRF and cross-account isolation), `appDay()`
+  03:00/DST boundary tests, `express-validator` sanitization, malformed JSON /
+  oversized body / wrong content type mapping, CSRF and CORS behaviour,
+  production `__Host-` cookie + HSTS, and login rate limiting. No `.env`,
+  database or SMTP is needed. It also asserts that every mounted route appears
   in `/docs.json` with a summary, description, operation id, tag and responses,
   that `/docs` serves Swagger UI with its bundle reachable, and that
   `DOCS_ENABLED=false` disables both docs routes.
 - `npm run test:schema` (or `bash scripts/test-schema.sh`) creates a throwaway
   database on the local PostgreSQL socket, runs `prisma migrate deploy`, asserts
   `prisma migrate diff` reports no drift, then executes the database invariant
-  checks (78 checks, including the email/password and reset tables added in
-  `1_email_auth` and the removal of email-verification structures in
-  `2_drop_email_verification`). Set `TEST_DATABASE_URL` to use an existing
+  checks (88 checks, including the email/password and reset tables added in
+  `1_email_auth`, the removal of email-verification structures in
+  `2_drop_email_verification`, and milestone descriptions, default-goal marker
+  and per-habit monthly plans in `3_habit_months_and_milestone_description`).
+  Set `TEST_DATABASE_URL` to use an existing
   disposable database. Requires `psql`, `createdb`, `dropdb`. This is separate
   from `npm test` because it needs PostgreSQL.
 
@@ -387,6 +466,13 @@ in the past, AI caps/retention, and validation of user input lengths.
   uppercase, digit and special character).
 - **`JWT_SECRET` is gone:** sessions are opaque random tokens, so no JWT secret
   is needed. `.env.example` and `loadEnv()` no longer require it.
+- **Per-habit monthly plans (migration `3_habit_months_and_milestone_description`):**
+  each habit may have 1–12 monthly summary entries (`habit_months`) with a
+  required `description` and completion timestamp, and goal milestones gain an
+  optional `description`. The API creates a hidden per-year default goal
+  (`goals.is_default`) when a habit is created without a `goalId`, while still
+  allowing explicit goals and milestones. The spec's goal-level milestones
+  remain available for later goal endpoints.
 - **Error codes added** for the new auth flows: `invalid_json`,
   `payload_too_large`, `unsupported_media_type`, `csrf_failed`,
   `rate_limited`, `invalid_token`, `invalid_credentials`, `email_taken`,
