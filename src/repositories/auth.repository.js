@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { runWithUserContext } from "../db/tenant-context.js";
+
 // Safe projection for user objects that travel outside the auth repository.
 export const PUBLIC_USER_SELECT = {
   id: true,
@@ -9,6 +12,50 @@ export const PUBLIC_USER_SELECT = {
   updatedAt: true,
 };
 
+function mapUserRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    passwordHash: row.password_hash,
+    timezone: row.timezone,
+    locale: row.locale,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapSessionRow(row) {
+  if (!row) return null;
+  return {
+    tokenHash: row.token_hash,
+    userId: row.user_id,
+    expiresAt: row.expires_at,
+    user: {
+      id: row.user_id,
+      email: row.email,
+      name: row.name,
+      timezone: row.timezone,
+      locale: row.locale,
+      createdAt: row.user_created_at,
+      updatedAt: row.user_updated_at,
+    },
+  };
+}
+
+function mapPasswordResetRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.user_id,
+    tokenHash: row.token_hash,
+    expiresAt: row.expires_at,
+    usedAt: row.used_at,
+    createdAt: row.created_at,
+  };
+}
+
 export class AuthRepository {
   constructor(db) {
     this.db = db;
@@ -16,24 +63,36 @@ export class AuthRepository {
 
   // ── Users ────────────────────────────────────────────────────────────────
 
-  // Full row including passwordHash — only for credential checks.
-  findUserByEmail(email) {
-    return this.db.user.findUnique({ where: { email } });
+  // Pre-auth lookup via a narrow SECURITY DEFINER function (no tenant context
+  // exists yet). Includes passwordHash only for credential verification.
+  async findUserByEmail(email) {
+    const rows = await this.db.$queryRaw`
+      SELECT id, email, name, password_hash, timezone, locale, created_at, updated_at
+      FROM auth_find_user_by_email(${email})
+    `;
+    return mapUserRow(rows[0]);
   }
 
   findUserById(id) {
-    return this.db.user.findUnique({ where: { id } });
+    return runWithUserContext(this.db, id, () =>
+      this.db.user.findUnique({ where: { id } }),
+    );
   }
 
   createUser({ email, name, passwordHash }) {
-    return this.db.user.create({
-      data: { email, name, passwordHash },
-      select: PUBLIC_USER_SELECT,
-    });
+    const id = randomUUID();
+    return runWithUserContext(this.db, id, () =>
+      this.db.user.create({
+        data: { id, email, name, passwordHash },
+        select: PUBLIC_USER_SELECT,
+      }),
+    );
   }
 
   updateUser(id, data) {
-    return this.db.user.update({ where: { id }, data, select: PUBLIC_USER_SELECT });
+    return runWithUserContext(this.db, id, () =>
+      this.db.user.update({ where: { id }, data, select: PUBLIC_USER_SELECT }),
+    );
   }
 
   // IANA timezone names accepted by PostgreSQL (same source as the DB trigger).
@@ -45,80 +104,99 @@ export class AuthRepository {
   }
 
   deleteUser(id) {
-    return this.db.user.delete({ where: { id } });
+    return runWithUserContext(this.db, id, () =>
+      this.db.user.delete({ where: { id } }),
+    );
+  }
+
+  withUser(userId, fn) {
+    return runWithUserContext(this.db, userId, fn);
   }
 
   // ── Sessions ─────────────────────────────────────────────────────────────
 
   createSession({ userId, tokenHash, expiresAt }) {
-    return this.db.session.create({ data: { userId, tokenHash, expiresAt } });
+    return runWithUserContext(this.db, userId, () =>
+      this.db.session.create({ data: { userId, tokenHash, expiresAt } }),
+    );
   }
 
-  // Never select passwordHash for a request-scoped user.
-  findSession(tokenHash) {
-    return this.db.session.findUnique({
-      where: { tokenHash },
-      select: {
-        tokenHash: true,
-        userId: true,
-        expiresAt: true,
-        user: { select: PUBLIC_USER_SELECT },
-      },
-    });
+  // Pre-auth token lookup via SECURITY DEFINER; never selects passwordHash.
+  async findSession(tokenHash) {
+    const rows = await this.db.$queryRaw`
+      SELECT token_hash, user_id, expires_at, email, name, timezone, locale,
+             user_created_at, user_updated_at
+      FROM auth_find_session(${tokenHash})
+    `;
+    return mapSessionRow(rows[0]);
   }
 
-  deleteSession(tokenHash) {
-    return this.db.session.delete({ where: { tokenHash } });
+  // Logout may run before/after context is established; delete by token hash
+  // through the narrow SECURITY DEFINER function.
+  async deleteSession(tokenHash) {
+    const rows = await this.db.$queryRaw`
+      SELECT auth_delete_session(${tokenHash}) AS deleted
+    `;
+    return rows[0]?.deleted ?? 0;
   }
 
   deleteAllUserSessions(userId) {
-    return this.db.session.deleteMany({ where: { userId } });
+    return runWithUserContext(this.db, userId, () =>
+      this.db.session.deleteMany({ where: { userId } }),
+    );
   }
 
   // ── Password reset ───────────────────────────────────────────────────────
 
   createPasswordReset({ userId, tokenHash, expiresAt }) {
-    return this.db.passwordReset.create({ data: { userId, tokenHash, expiresAt } });
+    return runWithUserContext(this.db, userId, () =>
+      this.db.passwordReset.create({ data: { userId, tokenHash, expiresAt } }),
+    );
   }
 
-  findPasswordReset(tokenHash) {
-    return this.db.passwordReset.findUnique({ where: { tokenHash } });
+  // Pre-auth token lookup via SECURITY DEFINER.
+  async findPasswordReset(tokenHash) {
+    const rows = await this.db.$queryRaw`
+      SELECT id, user_id, token_hash, expires_at, used_at, created_at
+      FROM auth_find_password_reset(${tokenHash})
+    `;
+    return mapPasswordResetRow(rows[0]);
   }
 
   // Single-use, atomic: consume the token, set the new password and revoke all
   // sessions in one transaction. Returns false if the token was already used.
   consumePasswordReset({ resetId, userId, passwordHash }) {
-    return this.db.$transaction(async (tx) => {
-      const consumed = await tx.passwordReset.updateMany({
-        where: { id: resetId, usedAt: null },
-        data: { usedAt: new Date() },
-      });
-      if (consumed.count !== 1) return false;
-      await tx.user.update({ where: { id: userId }, data: { passwordHash } });
-      await tx.session.deleteMany({ where: { userId } });
-      return true;
-    });
+    return runWithUserContext(this.db, userId, () =>
+      this.db.$transaction(async (tx) => {
+        const consumed = await tx.passwordReset.updateMany({
+          where: { id: resetId, usedAt: null },
+          data: { usedAt: new Date() },
+        });
+        if (consumed.count !== 1) return false;
+        await tx.user.update({ where: { id: userId }, data: { passwordHash } });
+        await tx.session.deleteMany({ where: { userId } });
+        return true;
+      }),
+    );
   }
 
   deleteUserPasswordResets(userId) {
-    return this.db.passwordReset.deleteMany({ where: { userId } });
+    return runWithUserContext(this.db, userId, () =>
+      this.db.passwordReset.deleteMany({ where: { userId } }),
+    );
   }
 
   // ── Maintenance ──────────────────────────────────────────────────────────
 
   async purgeExpired(now = new Date()) {
-    // Cleanup is best-effort maintenance and needs no cross-table atomicity;
-    // two plain deletes avoid a transaction when the database connection is
-    // cold (e.g. Neon's first request after idle).
-    const [sessions, passwordResets] = await Promise.all([
-      this.db.session.deleteMany({ where: { expiresAt: { lt: now } } }),
-      this.db.passwordReset.deleteMany({
-        where: { OR: [{ expiresAt: { lt: now } }, { usedAt: { not: null } }] },
-      }),
-    ]);
+    // Cleanup spans all tenants and runs through a SECURITY DEFINER function.
+    const rows = await this.db.$queryRaw`
+      SELECT sessions_deleted, password_resets_deleted
+      FROM auth_purge_expired(${now})
+    `;
     return {
-      sessions: sessions.count,
-      passwordResets: passwordResets.count,
+      sessions: Number(rows[0]?.sessions_deleted ?? 0),
+      passwordResets: Number(rows[0]?.password_resets_deleted ?? 0),
     };
   }
 }

@@ -20,6 +20,9 @@ export const DB_TRANSACTION_OPTIONS = {
 
 /**
  * Return a singleton PrismaClient using the pg driver adapter.
+ * Runtime callers should pass the restricted non-owner role connection
+ * (DATABASE_URL_POOLED) so PostgreSQL row-level security is enforced; the
+ * privileged owner connection is reserved for migrations.
  */
 export function getDatabaseClient(connectionString) {
   if (!_client) {

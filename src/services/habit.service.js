@@ -9,6 +9,7 @@ import {
   addMonths,
   daysBetween,
 } from "../lib/date-only.js";
+import { getHabitProgress, getHabitCalendar } from "../lib/habit-progress.js";
 
 const MAX_MONTHS = 12;
 const MAX_DESCRIPTION_LENGTH = 2000;
@@ -300,6 +301,14 @@ function pickScheduleForDay(schedules, day) {
     .find((schedule) => toDateOnly(schedule.effectiveFrom) <= day) || null;
 }
 
+function normalizeHabitMonth(month, today) {
+  const value = month === undefined || month === null || month === "" ? today.slice(0, 7) : month;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}$/.test(value) || !isValidDateOnly(`${value}-01`)) {
+    throw fieldError("month", "month must be a valid calendar month in YYYY-MM format.");
+  }
+  return value;
+}
+
 export class HabitService {
   constructor(habitRepo, authRepo, { now = () => new Date() } = {}) {
     this.habitRepo = habitRepo;
@@ -313,10 +322,14 @@ export class HabitService {
     return habit;
   }
 
-  async _currentDay(userId) {
+  async _currentUserAndDay(userId) {
     const user = await this.authRepo.findUserById(userId);
     if (!user) throw notFound("User not found.");
-    return appDay(this.now(), user.timezone);
+    return { user, today: appDay(this.now(), user.timezone) };
+  }
+
+  async _currentDay(userId) {
+    return (await this._currentUserAndDay(userId)).today;
   }
 
   async listHabits(userId, { includeArchived = false } = {}) {
@@ -669,6 +682,59 @@ export class HabitService {
     return serializeCheckIn(saved);
   }
 
+  // ── Progress, streaks and calendar ───────────────────────────────────────
+
+  async getProgress(userId, habitId, { month } = {}) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    const { user, today } = await this._currentUserAndDay(userId);
+    const targetMonth = normalizeHabitMonth(month, today);
+    const schedules = sortSchedulesNewestFirst(habit.schedules);
+    if (schedules.length === 0) throw notFound("Habit schedule not found.");
+
+    const start = toDateOnly(schedules[schedules.length - 1].effectiveFrom);
+    const checkIns = start <= today
+      ? await this.habitRepo.listCheckInsForHabit(habit.id, {
+          from: dateOnlyToDate(start),
+          to: dateOnlyToDate(today),
+        })
+      : [];
+
+    return getHabitProgress({
+      habit,
+      checkIns,
+      today,
+      month: targetMonth,
+      timezone: user.timezone,
+    });
+  }
+
+  async getCalendar(userId, habitId, { month } = {}) {
+    const habit = await this._getOwnedHabit(userId, habitId);
+    const { user, today } = await this._currentUserAndDay(userId);
+    const targetMonth = normalizeHabitMonth(month, today);
+    const monthStart = `${targetMonth}-01`;
+    const monthEnd = lastDayOfMonth(monthStart);
+    const checkIns = await this.habitRepo.listCheckInsForHabit(habit.id, {
+      from: dateOnlyToDate(monthStart),
+      to: dateOnlyToDate(monthEnd),
+    });
+
+    const calendar = getHabitCalendar({
+      habit,
+      checkIns,
+      today,
+      month: targetMonth,
+      timezone: user.timezone,
+    });
+    return {
+      ...calendar,
+      days: calendar.days.map((day) => ({
+        ...day,
+        checkIn: serializeCheckIn(day.checkIn),
+      })),
+    };
+  }
+
   async deleteCheckIn(userId, habitId, day) {
     const habit = await this._getOwnedHabit(userId, habitId);
     if (!isValidDateOnly(day)) {
@@ -679,55 +745,5 @@ export class HabitService {
     if (!existing) throw notFound("Check-in not found.");
     await this.habitRepo.deleteCheckIn(habit.id, dayDate);
     return { message: "Check-in deleted." };
-  }
-
-  // ── Today ────────────────────────────────────────────────────────────────
-
-  async getToday(userId) {
-    const user = await this.authRepo.findUserById(userId);
-    if (!user) throw notFound("User not found.");
-    const today = appDay(this.now(), user.timezone);
-    const todayDate = dateOnlyToDate(today);
-    const monthStart = dateOnlyToDate(monthStartOf(today));
-    const nextMonthStart = dateOnlyToDate(addMonths(monthStartOf(today), 1));
-
-    const habits = await this.habitRepo.listHabitsForToday(userId, {
-      day: todayDate,
-      monthStart,
-      nextMonthStart,
-    });
-
-    const expected = [];
-    for (const habit of habits) {
-      const schedules = sortSchedulesNewestFirst(habit.schedules);
-      const currentSchedule = schedules[0];
-      if (!currentSchedule || currentSchedule.paused) continue;
-
-      const monthCheckIns = Array.isArray(habit.checkIns) ? habit.checkIns : [];
-      const todayCheckIn = monthCheckIns.find((row) => toDateOnly(row.day) === today) || null;
-      const skipsUsed = monthCheckIns.filter((row) => row.status === "skipped").length;
-      const limit = currentSchedule.skipsPerMonth;
-
-      const serialized = serializeHabit({ ...habit, months: [] }, { day: today });
-      delete serialized.months;
-      expected.push({
-        ...serialized,
-        currentSchedule: serializeSchedule(currentSchedule),
-        todayCheckIn: serializeCheckIn(todayCheckIn),
-        expected: true,
-        skipBudget: {
-          month: today.slice(0, 7),
-          limit,
-          used: skipsUsed,
-          remaining: Math.max(limit - skipsUsed, 0),
-        },
-      });
-    }
-
-    return {
-      diaryDay: today,
-      timezone: user.timezone,
-      habits: expected,
-    };
   }
 }

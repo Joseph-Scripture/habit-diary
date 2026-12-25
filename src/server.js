@@ -16,22 +16,23 @@ server.on("error", (err) => {
   process.exit(1);
 });
 
-// ── Periodic purge of expired sessions / verification / reset tokens ────────
+// ── Periodic retention purge (expired auth rows + AI request metadata) ─────
 
-async function purgeExpiredAuthRecords() {
+async function runRetentionCleanup() {
   try {
-    const counts = await app.locals.authService.cleanupExpired();
-    if (counts.sessions || counts.passwordResets) {
-      logger.info("Purged expired auth records", counts);
+    const counts = await app.locals.retentionService.run();
+    if (counts.sessions || counts.passwordResets || counts.aiRequests) {
+      logger.info("Purged expired records", counts);
     }
   } catch (err) {
-    logger.error("Failed to purge expired auth records", { message: err.message });
+    // Log counts/error only; retained rows never contain prompts or journal text.
+    logger.error("Failed to purge expired records", { message: err.message });
   }
 }
 
-const cleanupTimer = setInterval(purgeExpiredAuthRecords, env.CLEANUP_INTERVAL_SECONDS * 1000);
+const cleanupTimer = setInterval(runRetentionCleanup, env.CLEANUP_INTERVAL_SECONDS * 1000);
 cleanupTimer.unref();
-purgeExpiredAuthRecords();
+runRetentionCleanup();
 
 // ── Graceful shutdown ───────────────────────────────────────────────────────
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Applies the migrations to a throwaway PostgreSQL database, verifies that the
-# migrated database matches prisma/schema.prisma, and exercises the database
-# invariants that live in prisma/migrations/0_init/migration.sql.
+# migrated database matches prisma/schema.prisma, exercises the database
+# invariants and runs the RLS checks as a temporary restricted runtime role.
 #
 # Requirements: psql / createdb / dropdb on PATH, and a PostgreSQL role that
-# can create databases. Locally this uses the default Unix socket; override
-# with TEST_DATABASE_URL to point at an existing disposable database instead.
+# can create databases and roles. Locally this uses the default Unix socket;
+# override with TEST_DATABASE_URL to point at an existing disposable database
+# (and TEST_APP_ROLE to an existing non-owner NOBYPASSRLS role).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,13 +14,23 @@ cd "$ROOT"
 
 if [[ -n "${TEST_DATABASE_URL:-}" ]]; then
   DB_URL="$TEST_DATABASE_URL"
+  if [[ -z "${TEST_APP_ROLE:-}" ]]; then
+    echo "TEST_APP_ROLE is required when TEST_DATABASE_URL is set (non-owner NOBYPASSRLS role)." >&2
+    exit 1
+  fi
+  APP_ROLE="$TEST_APP_ROLE"
   cleanup() { :; }
 else
   DB_NAME="habit_diary_test_$$"
   ADMIN_HOST="${PGHOST:-/var/run/postgresql}"
+  APP_ROLE="habit_diary_rls_test_$$_$RANDOM"
   createdb -h "$ADMIN_HOST" "$DB_NAME"
   DB_URL="postgresql://$(whoami)@localhost/$DB_NAME?host=$ADMIN_HOST"
-  cleanup() { dropdb -h "$ADMIN_HOST" --if-exists "$DB_NAME" >/dev/null 2>&1 || true; }
+  cleanup() {
+    dropdb -h "$ADMIN_HOST" --if-exists "$DB_NAME" >/dev/null 2>&1 || true
+    psql -h "$ADMIN_HOST" -d postgres -v ON_ERROR_STOP=1 -q \
+      -c "DROP ROLE IF EXISTS \"$APP_ROLE\"" >/dev/null 2>&1 || true
+  }
 fi
 trap cleanup EXIT
 
@@ -27,6 +38,8 @@ export DATABASE_URL="$DB_URL"
 
 U1="11111111-1111-1111-1111-111111111111"
 U2="22222222-2222-2222-2222-222222222222"
+U3="33333333-3333-3333-3333-333333333333"
+U4="44444444-4444-4444-4444-444444444444"
 PASS=0
 
 run_ok() { # label, sql
@@ -59,8 +72,23 @@ run_err() { # label, sql, [expected error substring]
   PASS=$((PASS + 1)); echo "ok   - rejected: $label"
 }
 
-echo "==> Applying migrations to scratch database"
+run_as_app_val() { # label, sql, expected
+  run_val "$1" "SET ROLE \"$APP_ROLE\"; $2" "$3"
+}
+
+run_as_app_err() { # label, sql, expected error substring
+  run_err "$1" "SET ROLE \"$APP_ROLE\"; $2" "$3"
+}
+
+echo "==> Creating a restricted runtime role and applying migrations to scratch database"
+if [[ -z "${TEST_DATABASE_URL:-}" ]]; then
+  psql -h "$ADMIN_HOST" -d postgres -v ON_ERROR_STOP=1 -q \
+    -c "CREATE ROLE \"$APP_ROLE\" NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE"
+fi
 npx prisma migrate deploy
+
+echo "==> Granting runtime-role privileges (setup-rls-role.sql)"
+psql "$DB_URL" -v ON_ERROR_STOP=1 -q -v app_role="$APP_ROLE" -f scripts/setup-rls-role.sql
 
 echo "==> Checking Prisma schema vs migrated database (drift)"
 npx prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code
@@ -361,6 +389,222 @@ run_val "account deletion cascades to goals, milestones, journal, AI requests, s
         + (SELECT count(*) FROM ai_requests WHERE user_id = '$U2')
         + (SELECT count(*) FROM sessions WHERE user_id = '$U2')
         + (SELECT count(*) FROM password_resets WHERE user_id = '$U2')" "0"
+
+# --- row-level security (restricted runtime role) ---------------------------
+# All tenant operations below run as the non-owner NOBYPASSRLS runtime role,
+# with app.current_user_id set transaction-locally (or absent pre-auth).
+
+run_val "RLS enabled on every tenant table" \
+  "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND rowsecurity" "12"
+run_val "runtime role is restricted and owns no tables" \
+  "SELECT (NOT r.rolsuper AND NOT r.rolbypassrls)::text || '|' ||
+          (SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner = '$APP_ROLE')
+   FROM pg_roles r WHERE r.rolname = '$APP_ROLE'" "true|0"
+run_val "RLS helper and privileged functions are not executable by PUBLIC" \
+  "SELECT NOT has_function_privilege('pg_monitor', 'auth_find_user_by_email(text)', 'EXECUTE')
+      AND NOT has_function_privilege('pg_monitor', 'auth_purge_expired(timestamptz)', 'EXECUTE')
+      AND NOT has_function_privilege('pg_monitor', 'app_current_user_id()', 'EXECUTE')
+      AND has_function_privilege('$APP_ROLE', 'auth_find_user_by_email(text)', 'EXECUTE')
+      AND has_function_privilege('$APP_ROLE', 'app_is_goal_owner(integer)', 'EXECUTE')" "t"
+
+run_ok "seed two tenants for RLS checks" \
+  "BEGIN;
+   INSERT INTO users (id, email, name, password_hash, timezone, locale) VALUES
+     ('$U3', 'rls-a@example.com', 'RLS A', 'hash-a', 'Africa/Douala', 'en'),
+     ('$U4', 'rls-b@example.com', 'RLS B', 'hash-b', 'Europe/Paris', 'fr');
+   INSERT INTO sessions (token_hash, user_id, expires_at) VALUES
+     (repeat('3',64), '$U3', now() + interval '1 day'),
+     (repeat('4',64), '$U4', now() + interval '1 day'),
+     (repeat('9',64), '$U4', now() + interval '1 day');
+   INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES
+     ('$U3', repeat('c',64), now() + interval '1 hour'),
+     ('$U4', repeat('d',64), now() + interval '1 hour');
+   INSERT INTO goals (id, user_id, year, title) VALUES
+     (100, '$U3', 2026, 'Goal A'), (101, '$U4', 2026, 'Goal B');
+   INSERT INTO milestones (id, goal_id, title) VALUES
+     (200, 100, 'Milestone A'), (201, 101, 'Milestone B');
+   INSERT INTO habits (id, goal_id, title) VALUES
+     (300, 100, 'Habit A'), (301, 101, 'Habit B');
+   INSERT INTO habit_schedules (habit_id, effective_from) VALUES
+     (300, app_day('Africa/Douala') - 30), (301, app_day('Europe/Paris') - 30);
+   INSERT INTO habit_months (habit_id, month, description) VALUES
+     (300, date_trunc('month', app_day('Africa/Douala'))::date, 'Plan A'),
+     (301, date_trunc('month', app_day('Europe/Paris'))::date, 'Plan B');
+   INSERT INTO check_ins (habit_id, day, status) VALUES
+     (300, app_day('Africa/Douala') - 1, 'done'),
+     (301, app_day('Europe/Paris') - 1, 'done');
+   INSERT INTO tasks (id, goal_id, title) VALUES
+     (400, 100, 'Task A'), (401, 101, 'Task B');
+   INSERT INTO journal_entries (user_id, day, body) VALUES
+     ('$U3', app_day('Africa/Douala') - 1, 'Journal A'),
+     ('$U4', app_day('Europe/Paris') - 1, 'Journal B');
+   INSERT INTO ai_requests (id, user_id, created_at) VALUES
+     (500, '$U3', now() - interval '1 day'), (501, '$U4', now() - interval '1 day');
+   COMMIT;"
+
+run_as_app_val "no tenant context returns zero rows across every tenant table" \
+  "SELECT sum(n) FROM (
+     SELECT count(*) AS n FROM users
+     UNION ALL SELECT count(*) FROM sessions
+     UNION ALL SELECT count(*) FROM password_resets
+     UNION ALL SELECT count(*) FROM goals
+     UNION ALL SELECT count(*) FROM milestones
+     UNION ALL SELECT count(*) FROM habits
+     UNION ALL SELECT count(*) FROM habit_schedules
+     UNION ALL SELECT count(*) FROM habit_months
+     UNION ALL SELECT count(*) FROM check_ins
+     UNION ALL SELECT count(*) FROM tasks
+     UNION ALL SELECT count(*) FROM journal_entries
+     UNION ALL SELECT count(*) FROM ai_requests
+   ) counts" "0"
+run_as_app_val "empty/no context cannot update or delete rows" \
+  "BEGIN;
+   SET LOCAL app.current_user_id = '';
+   WITH u AS (UPDATE goals SET title = 'x' RETURNING 1),
+        d AS (DELETE FROM goals RETURNING 1)
+   SELECT (SELECT count(*) FROM u) + (SELECT count(*) FROM d);
+   COMMIT;" "0"
+run_as_app_err "no-context insert is rejected by RLS" \
+  "INSERT INTO goals (user_id, year, title) VALUES ('$U3', 2026, 'No context')" \
+  "row-level security policy"
+
+run_as_app_val "tenant context sees only its own rows in all tables" \
+  "BEGIN;
+   SET LOCAL app.current_user_id = '$U3';
+   SELECT (SELECT count(*) FROM users) || '|' ||
+          (SELECT count(*) FROM sessions) || '|' ||
+          (SELECT count(*) FROM password_resets) || '|' ||
+          (SELECT count(*) FROM goals) || '|' ||
+          (SELECT count(*) FROM milestones) || '|' ||
+          (SELECT count(*) FROM habits) || '|' ||
+          (SELECT count(*) FROM habit_schedules) || '|' ||
+          (SELECT count(*) FROM habit_months) || '|' ||
+          (SELECT count(*) FROM check_ins) || '|' ||
+          (SELECT count(*) FROM tasks) || '|' ||
+          (SELECT count(*) FROM journal_entries) || '|' ||
+          (SELECT count(*) FROM ai_requests);
+   COMMIT;" "1|1|1|1|1|1|1|1|1|1|1|1"
+run_as_app_val "tenant cannot read another tenant's row by id" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   SELECT count(*) FROM users WHERE id = '$U4'; COMMIT;" "0"
+run_as_app_val "cross-tenant update affects zero rows" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   WITH u AS (UPDATE goals SET title = 'Hacked' WHERE id = 101 RETURNING 1)
+   SELECT count(*) FROM u; COMMIT;" "0"
+run_as_app_val "cross-tenant delete affects zero rows" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   WITH d AS (DELETE FROM goals WHERE id = 101 RETURNING 1)
+   SELECT count(*) FROM d; COMMIT;" "0"
+run_as_app_val "cross-tenant child update affects zero rows" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   WITH u AS (UPDATE check_ins SET status = 'skipped' WHERE habit_id = 301 RETURNING 1)
+   SELECT count(*) FROM u; COMMIT;" "0"
+run_as_app_err "cross-tenant direct insert is rejected by RLS" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   INSERT INTO goals (user_id, year, title) VALUES ('$U4', 2026, 'Forbidden'); COMMIT;" \
+  "row-level security policy"
+run_as_app_err "cross-tenant child insert is rejected by RLS" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   INSERT INTO milestones (goal_id, title) VALUES (101, 'Forbidden'); COMMIT;" \
+  "row-level security policy"
+run_as_app_err "cannot reassign own row to another tenant" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   UPDATE goals SET user_id = '$U4' WHERE id = 100; COMMIT;" \
+  "row-level security policy"
+run_as_app_err "cannot reparent own child row to another tenant" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   UPDATE tasks SET goal_id = 101 WHERE id = 400; COMMIT;" \
+  "row-level security policy"
+
+run_as_app_val "own rows allow insert, select, update and delete under context" \
+  "BEGIN;
+   SET LOCAL app.current_user_id = '$U3';
+   INSERT INTO goals (id, user_id, year, title) VALUES (102, '$U3', 2026, 'Own goal');
+   UPDATE goals SET title = 'Own updated' WHERE id = 102;
+   SELECT title FROM goals WHERE id = 102;
+   INSERT INTO tasks (id, goal_id, title) VALUES (402, 100, 'Own task');
+   UPDATE tasks SET title = 'Own task updated' WHERE id = 402;
+   SELECT title FROM tasks WHERE id = 402;
+   DELETE FROM tasks WHERE id = 402;
+   DELETE FROM goals WHERE id = 102;
+   SELECT (SELECT count(*) FROM tasks WHERE id = 402)
+        + (SELECT count(*) FROM goals WHERE id = 102);
+   COMMIT;" $'Own updated\nOwn task updated\n0'
+
+run_as_app_val "pre-auth email lookup works without tenant context" \
+  "SELECT id::text || '|' || email || '|' || coalesce(name, '') || '|' || coalesce(password_hash, '')
+   FROM auth_find_user_by_email('rls-a@example.com')" \
+  "$U3|rls-a@example.com|RLS A|hash-a"
+run_as_app_val "session token lookup works without tenant context" \
+  "SELECT user_id::text || '|' || email || '|' || timezone
+   FROM auth_find_session(repeat('3',64))" \
+  "$U3|rls-a@example.com|Africa/Douala"
+run_as_app_val "password reset token lookup works without tenant context" \
+  "SELECT user_id::text || '|' || (used_at IS NULL)::text
+   FROM auth_find_password_reset(repeat('c',64))" \
+  "$U3|true"
+run_as_app_val "logout session delete works without tenant context" \
+  "SELECT auth_delete_session(repeat('9',64))" "1"
+run_as_app_val "deleted session token is gone" \
+  "SELECT auth_delete_session(repeat('9',64))" "0"
+
+run_ok "seed expired/used auth rows and old AI metadata across tenants" \
+  "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES
+     (repeat('5',64), '$U3', now() - interval '2 days', now() - interval '1 day'),
+     (repeat('6',64), '$U4', now() - interval '2 days', now() - interval '1 day');
+   INSERT INTO password_resets (user_id, token_hash, created_at, expires_at) VALUES
+     ('$U3', repeat('e',64), now() - interval '2 days', now() - interval '1 day'),
+     ('$U4', repeat('2',64), now() - interval '2 days', now() - interval '1 day');
+   INSERT INTO password_resets (user_id, token_hash, created_at, expires_at, used_at) VALUES
+     ('$U3', repeat('1',64), now() - interval '2 days', now() + interval '1 hour', now() - interval '1 hour');
+   INSERT INTO ai_requests (id, user_id, created_at) VALUES
+     (502, '$U3', now() - interval '40 days'),
+     (503, '$U4', now() - interval '40 days');"
+
+run_as_app_val "auth purge cleans expired sessions and expired/used resets across tenants" \
+  "SELECT sessions_deleted || '|' || password_resets_deleted FROM auth_purge_expired(now())" \
+  "2|3"
+run_val "auth purge keeps active sessions and resets for both tenants" \
+  "SELECT (SELECT count(*) FROM sessions
+           WHERE token_hash IN (repeat('3',64), repeat('4',64))) || '|' ||
+          (SELECT count(*) FROM password_resets
+           WHERE token_hash IN (repeat('c',64), repeat('d',64), repeat('e',64), repeat('2',64), repeat('1',64)))" \
+  "2|2"
+run_as_app_val "AI retention purge runs globally in bounded batches" \
+  "SELECT retention_purge_ai_requests(now() - interval '30 days', 1);
+   SELECT retention_purge_ai_requests(now() - interval '30 days', 1);
+   SELECT retention_purge_ai_requests(now() - interval '30 days', 1);" \
+  $'1\n1\n0'
+run_val "AI retention purge removes old rows and keeps recent rows across tenants" \
+  "SELECT (SELECT count(*) FROM ai_requests WHERE id IN (500, 501)) || '|' ||
+          (SELECT count(*) FROM ai_requests WHERE id IN (502, 503))" \
+  "2|0"
+run_as_app_err "runtime role cannot read Prisma migration metadata" \
+  "SELECT count(*) FROM _prisma_migrations" \
+  "permission denied"
+run_as_app_val "account deletion runs under RLS and cascades all tenant rows" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U4';
+   WITH d AS (DELETE FROM users WHERE id = '$U4' RETURNING 1)
+   SELECT count(*) FROM d; COMMIT;" "1"
+run_val "account deletion cascade removed every row of the deleted tenant" \
+  "SELECT (SELECT count(*) FROM users WHERE id = '$U4')
+        + (SELECT count(*) FROM sessions WHERE user_id = '$U4')
+        + (SELECT count(*) FROM password_resets WHERE user_id = '$U4')
+        + (SELECT count(*) FROM goals WHERE user_id = '$U4')
+        + (SELECT count(*) FROM milestones WHERE goal_id = 101)
+        + (SELECT count(*) FROM habits WHERE goal_id = 101)
+        + (SELECT count(*) FROM habit_schedules WHERE habit_id = 301)
+        + (SELECT count(*) FROM habit_months WHERE habit_id = 301)
+        + (SELECT count(*) FROM check_ins WHERE habit_id = 301)
+        + (SELECT count(*) FROM tasks WHERE goal_id = 101)
+        + (SELECT count(*) FROM journal_entries WHERE user_id = '$U4')
+        + (SELECT count(*) FROM ai_requests WHERE user_id = '$U4')" "0"
+run_val "deleting one tenant left the other tenant's rows intact" \
+  "SELECT (SELECT count(*) FROM users WHERE id = '$U3')
+        + (SELECT count(*) FROM goals WHERE id = 100)
+        + (SELECT count(*) FROM habits WHERE id = 300)
+        + (SELECT count(*) FROM journal_entries WHERE user_id = '$U3')
+        + (SELECT count(*) FROM ai_requests WHERE id = 500)" "5"
 
 echo
 echo "All $PASS schema checks passed."

@@ -1,0 +1,49 @@
+-- Grant an existing restricted runtime role access after migrations (or when
+-- the role was created after migrations were applied). Re-run after migrations
+-- that add application tables or when provisioning a role under another name.
+-- Run as the database owner/privileged migration role:
+--
+--   psql "$DATABASE_URL" -v app_role=habit_diary_app \
+--     -f scripts/setup-rls-role.sql
+--
+-- The role itself must exist, must not own any tables, and must be NOBYPASSRLS
+-- (and NOSUPERUSER), e.g.:
+--   CREATE ROLE habit_diary_app LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
+-- Only the application tables, their sequences and narrow helper/auth
+-- functions are granted; Prisma's _prisma_migrations table is excluded.
+
+\if :{?app_role}
+\else
+  \set app_role habit_diary_app
+\endif
+
+REVOKE ALL ON FUNCTION app_current_user_id() FROM PUBLIC;
+REVOKE ALL ON FUNCTION app_is_goal_owner(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app_is_habit_owner(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION auth_find_user_by_email(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION auth_find_session(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION auth_find_password_reset(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION auth_delete_session(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION auth_purge_expired(timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION retention_purge_ai_requests(timestamptz, integer) FROM PUBLIC;
+
+GRANT USAGE ON SCHEMA public TO :"app_role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  users, sessions, password_resets, goals, milestones, habits,
+  habit_schedules, habit_months, check_ins, tasks, journal_entries,
+  ai_requests TO :"app_role";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"app_role";
+GRANT EXECUTE ON FUNCTION app_current_user_id() TO :"app_role";
+GRANT EXECUTE ON FUNCTION app_is_goal_owner(integer) TO :"app_role";
+GRANT EXECUTE ON FUNCTION app_is_habit_owner(integer) TO :"app_role";
+GRANT EXECUTE ON FUNCTION auth_find_user_by_email(text) TO :"app_role";
+GRANT EXECUTE ON FUNCTION auth_find_session(text) TO :"app_role";
+GRANT EXECUTE ON FUNCTION auth_find_password_reset(text) TO :"app_role";
+GRANT EXECUTE ON FUNCTION auth_delete_session(text) TO :"app_role";
+GRANT EXECUTE ON FUNCTION auth_purge_expired(timestamptz) TO :"app_role";
+GRANT EXECUTE ON FUNCTION retention_purge_ai_requests(timestamptz, integer) TO :"app_role";
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"app_role";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO :"app_role";

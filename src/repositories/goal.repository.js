@@ -185,6 +185,60 @@ export class GoalRepository {
     });
   }
 
+  // ── Today ─────────────────────────────────────────────────────────────────
+
+  listDueTasksForToday(userId, { day }) {
+    return this.db.task.findMany({
+      where: {
+        completedAt: null,
+        dueDate: { not: null, lte: day },
+        goal: { userId, archivedAt: null },
+      },
+      include: {
+        goal: { select: { id: true, title: true } },
+        milestone: { select: { id: true, title: true } },
+      },
+      orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    });
+  }
+
+  countActiveGoalMilestones(userId, { completed } = {}) {
+    const where = { goal: { userId, archivedAt: null } };
+    if (completed === true) where.completedAt = { not: null };
+    else if (completed === false) where.completedAt = null;
+    return this.db.milestone.count({ where });
+  }
+
+  listOverdueMilestonesForUser(userId, { day, take }) {
+    return this._listDatedIncompleteMilestones(
+      { goal: { userId, archivedAt: null }, completedAt: null, dueDate: { lt: day } },
+      take,
+    );
+  }
+
+  listMilestonesDueOnForUser(userId, { day, take }) {
+    return this._listDatedIncompleteMilestones(
+      { goal: { userId, archivedAt: null }, completedAt: null, dueDate: day },
+      take,
+    );
+  }
+
+  listUpcomingMilestonesForUser(userId, { day, take }) {
+    return this._listDatedIncompleteMilestones(
+      { goal: { userId, archivedAt: null }, completedAt: null, dueDate: { gt: day } },
+      take,
+    );
+  }
+
+  _listDatedIncompleteMilestones(where, take) {
+    return this.db.milestone.findMany({
+      where,
+      include: { goal: { select: { id: true, title: true } } },
+      orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+      take,
+    });
+  }
+
   // ── Tasks ─────────────────────────────────────────────────────────────────
 
   listTasksForGoal(

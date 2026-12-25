@@ -6,10 +6,14 @@ datasource db {
   provider = "postgresql"
 }
 
+// Row-level security is enforced by PostgreSQL, not modelled here. See
+// migration `5_row_level_security` and `scripts/setup-rls-role.sql`: runtime
+// connections must use a non-owner, NOBYPASSRLS role.
+
 // ---------------------------------------------------------------------------
 // The schema below is the Prisma view of the database. Everything Prisma
 // cannot express - CHECK constraints, triggers, deferred constraint triggers,
-// the app_day() helper and the hand-written referential actions - lives in
+// the app_day() helper, RLS policies and SECURITY DEFINER functions - lives in
 // prisma/migrations/*/migration.sql and is the source of truth for those
 // rules. Never use `prisma db push` on this project; use migrations only.
 // ---------------------------------------------------------------------------
@@ -230,5 +234,6 @@ model AiRequest {
 
   @@index([userId, createdAt])
   @@index([userId, kind, createdAt])
+  @@index([createdAt])
   @@map("ai_requests")
 }

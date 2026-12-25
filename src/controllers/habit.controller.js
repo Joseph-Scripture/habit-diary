@@ -15,6 +15,8 @@ export class HabitController {
     this.getCheckIn = this.getCheckIn.bind(this);
     this.upsertCheckIn = this.upsertCheckIn.bind(this);
     this.deleteCheckIn = this.deleteCheckIn.bind(this);
+    this.getProgress = this.getProgress.bind(this);
+    this.getCalendar = this.getCalendar.bind(this);
   }
 
   async list(req, res, next) {
@@ -122,6 +124,28 @@ export class HabitController {
         req.body || {},
       );
       res.json({ schedule });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getProgress(req, res, next) {
+    try {
+      const progress = await this.habitService.getProgress(req.user.id, req.params.id, {
+        month: req.query.month,
+      });
+      res.json(progress);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getCalendar(req, res, next) {
+    try {
+      const calendar = await this.habitService.getCalendar(req.user.id, req.params.id, {
+        month: req.query.month,
+      });
+      res.json(calendar);
     } catch (err) {
       next(err);
     }

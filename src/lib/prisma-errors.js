@@ -93,6 +93,14 @@ function mapDatabaseRuleError(error) {
       cause: error,
     });
   }
+  if (/^journal day .* is in the future/.test(message)) {
+    return new AppError({
+      statusCode: 422,
+      code: "journal_day_in_future",
+      message: "Journal entries cannot be future-dated.",
+      cause: error,
+    });
+  }
   if (/^unit is immutable for the lifetime of a habit/.test(message)) {
     return new AppError({
       statusCode: 422,

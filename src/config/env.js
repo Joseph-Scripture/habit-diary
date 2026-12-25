@@ -101,6 +101,8 @@ export function loadEnv() {
   const sessionLifetime = readInt("SESSION_LIFETIME_SECONDS", 30 * 24 * 60 * 60, { min: 60 });
   const resetTtl = readInt("PASSWORD_RESET_TTL_SECONDS", 60 * 60, { min: 60 });
   const cleanupInterval = readInt("CLEANUP_INTERVAL_SECONDS", 24 * 60 * 60, { min: 60 });
+  const aiRequestRetentionDays = readInt("AI_REQUEST_RETENTION_DAYS", 180, { min: 35 });
+  const aiRequestPurgeBatchSize = readInt("AI_REQUEST_PURGE_BATCH_SIZE", 1000, { min: 1, max: 10000 });
 
   // ── SMTP ──────────────────────────────────────────────────────────────────
   const smtpHost = raw.SMTP_HOST || null;
@@ -130,6 +132,8 @@ export function loadEnv() {
     SESSION_LIFETIME_SECONDS: sessionLifetime,
     PASSWORD_RESET_TTL_SECONDS: resetTtl,
     CLEANUP_INTERVAL_SECONDS: cleanupInterval,
+    AI_REQUEST_RETENTION_DAYS: aiRequestRetentionDays,
+    AI_REQUEST_PURGE_BATCH_SIZE: aiRequestPurgeBatchSize,
     CORS_ORIGINS: corsOrigins,
     SMTP_HOST: smtpHost,
     SMTP_PORT: smtpPort,

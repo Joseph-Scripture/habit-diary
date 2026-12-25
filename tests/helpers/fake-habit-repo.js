@@ -581,6 +581,79 @@ export class FakeHabitRepo {
 
   // ── Today ─────────────────────────────────────────────────────────────────
 
+  async listDueTasksForToday(userId, { day }) {
+    const dayKey = this._dayKey(day);
+    return [...this.tasks.values()]
+      .filter((task) => {
+        if (task.completedAt !== null || task.dueDate === null) return false;
+        const goal = this.goals.get(task.goalId);
+        if (!goal || goal.userId !== userId || goal.archivedAt) return false;
+        return this._dayKey(task.dueDate) <= dayKey;
+      })
+      .sort((a, b) => {
+        const dueA = this._dayKey(a.dueDate);
+        const dueB = this._dayKey(b.dueDate);
+        if (dueA !== dueB) return dueA < dueB ? -1 : 1;
+        if (a.createdAt.getTime() !== b.createdAt.getTime()) return a.createdAt - b.createdAt;
+        return a.id - b.id;
+      })
+      .map((task) => {
+        const goal = this.goals.get(task.goalId);
+        const milestone = task.milestoneId ? this.milestones.get(task.milestoneId) : null;
+        return {
+          ...task,
+          goal: { id: goal.id, title: goal.title },
+          milestone: milestone ? { id: milestone.id, title: milestone.title } : null,
+        };
+      });
+  }
+
+  async countActiveGoalMilestones(userId, { completed } = {}) {
+    return [...this.milestones.values()].filter((milestone) => {
+      const goal = this.goals.get(milestone.goalId);
+      if (!goal || goal.userId !== userId || goal.archivedAt) return false;
+      if (completed === true) return milestone.completedAt !== null;
+      if (completed === false) return milestone.completedAt === null;
+      return true;
+    }).length;
+  }
+
+  _listDatedMilestones(userId, predicate, take) {
+    return [...this.milestones.values()]
+      .filter((milestone) => {
+        if (milestone.completedAt !== null || milestone.dueDate === null) return false;
+        const goal = this.goals.get(milestone.goalId);
+        if (!goal || goal.userId !== userId || goal.archivedAt) return false;
+        return predicate(this._dayKey(milestone.dueDate));
+      })
+      .sort((a, b) => {
+        const dueA = this._dayKey(a.dueDate);
+        const dueB = this._dayKey(b.dueDate);
+        if (dueA !== dueB) return dueA < dueB ? -1 : 1;
+        return a.id - b.id;
+      })
+      .slice(0, take)
+      .map((milestone) => {
+        const goal = this.goals.get(milestone.goalId);
+        return { ...milestone, goal: { id: goal.id, title: goal.title } };
+      });
+  }
+
+  async listOverdueMilestonesForUser(userId, { day, take }) {
+    const dayKey = this._dayKey(day);
+    return this._listDatedMilestones(userId, (due) => due < dayKey, take);
+  }
+
+  async listMilestonesDueOnForUser(userId, { day, take }) {
+    const dayKey = this._dayKey(day);
+    return this._listDatedMilestones(userId, (due) => due === dayKey, take);
+  }
+
+  async listUpcomingMilestonesForUser(userId, { day, take }) {
+    const dayKey = this._dayKey(day);
+    return this._listDatedMilestones(userId, (due) => due > dayKey, take);
+  }
+
   async listHabitsForToday(userId, { day, monthStart, nextMonthStart }) {
     const dayTime = new Date(`${this._dayKey(day)}T00:00:00.000Z`).getTime();
     const monthStartTime = new Date(`${this._dayKey(monthStart)}T00:00:00.000Z`).getTime();

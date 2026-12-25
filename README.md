@@ -13,14 +13,19 @@ This repository contains:
   structured logging, a central error boundary and interactive Swagger UI docs
   generated from the route annotations;
 - the **PostgreSQL data layer** (Prisma 7 schema and hand-written migrations,
-  including constraints and triggers that Prisma cannot express);
+  including constraints, triggers and strict row-level security policies that
+  Prisma cannot express);
 - the **software specification** ([`docs/Habit_Diary_Software_Specification.pdf`](docs/Habit_Diary_Software_Specification.pdf)).
 
-So far authentication, profile/preferences, habits (creation with first
-schedule and per-habit monthly plan, active listing, detail, monthly progress,
-archive/unarchive and deletion) and the health check are implemented. The
-`/v1` route group is mounted and ready for goals, milestones, check-ins, journal
-and AI routes.
+So far authentication, profile/preferences, goals, milestones, tasks, habits
+(creation with first schedule and per-habit monthly plan, active listing, detail,
+monthly progress, archive/unarchive and deletion), schedule versions, check-ins,
+derived habit progress/streaks and a month calendar, the Today view (expected
+habits, due/overdue open tasks, today's journal entry and milestone/habit
+progress highlights), daily journal entries (one per diary day with month
+browse), retention cleanup for expired auth rows and AI request metadata, and
+the health check are implemented. The `/v1` route group is mounted and ready
+for AI routes.
 
 ## Stack
 
@@ -40,12 +45,32 @@ and AI routes.
 
 ## Setup
 
+Row-level security (RLS) requires two PostgreSQL connections: a privileged
+**owner/migration** role for schema changes and a restricted **runtime** role
+(non-owner, `NOBYPASSRLS`) for the API.
+
 ```bash
 npm install                    # also runs `prisma generate` via postinstall
-cp .env.example .env           # fill in DATABASE_URL
-npm run db:deploy              # apply prisma/migrations to the database
+cp .env.example .env           # DATABASE_URL = owner/migration connection
+
+# 1. Create the restricted runtime role once (as a PostgreSQL admin/owner):
+#    CREATE ROLE habit_diary_app LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+
+# 2. Point the runtime connection at that role (use the pooler URL in production):
+#    DATABASE_URL_POOLED="postgresql://habit_diary_app:PASSWORD@host:5432/habit_diary?sslmode=require"
+
+npm run db:deploy              # apply prisma/migrations using DATABASE_URL (owner)
+psql "$DATABASE_URL" -v app_role=habit_diary_app -f scripts/setup-rls-role.sql
 npm run dev                    # http://localhost:3000/healthz
 ```
+
+`scripts/setup-rls-role.sql` is idempotent and grants the runtime role access
+to the application tables, sequences and narrow privileged functions (and sets
+default privileges for future tables created by the migration owner). Re-run it
+after any migration that adds tables or when provisioning a role under another
+name. If `DATABASE_URL_POOLED` is omitted the runtime falls back to
+`DATABASE_URL`; strict RLS enforcement requires it to be configured with the
+restricted role.
 
 `GET /healthz` checks database connectivity: it returns
 `200 {"status":"ok","database":"up"}`, or `503` with a `Retry-After` header and
@@ -58,13 +83,13 @@ the standard error envelope if PostgreSQL is unreachable.
 | `npm run dev` | Start the API with `node --watch` |
 | `npm start` | Start the API |
 | `npm test` | Run unit + HTTP tests (`node --test tests/*.test.js`); needs no database or SMTP |
-| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 88 invariant checks |
+| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 119 invariant and RLS checks |
 | `npm run db:generate` | `prisma generate` |
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:deploy` | `prisma migrate deploy` |
 | `npm run db:reset` | `prisma migrate reset` |
 | `npm run db:drift` | Verify the migrated DB matches `prisma/schema.prisma` |
-| `npm run db:cleanup` | One-off purge of expired sessions and password resets |
+| `npm run db:cleanup` | One-off purge of expired sessions/password resets and AI request metadata older than the retention window |
 
 ## Environment variables
 
@@ -75,8 +100,8 @@ issues (values are never printed). `.env` is git-ignored.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | — (required) | PostgreSQL connection string (`postgres://` or `postgresql://`); used by the CLI and as runtime fallback |
-| `DATABASE_URL_POOLED` | `DATABASE_URL` | Pooled runtime connection string |
+| `DATABASE_URL` | — (required) | Privileged migration/owner connection string (`postgres://` or `postgresql://`), used by the Prisma CLI and as runtime fallback. It owns the tables and bypasses RLS, so never use it for the running API |
+| `DATABASE_URL_POOLED` | `DATABASE_URL` | Runtime connection string for the restricted non-owner `NOBYPASSRLS` role (and pooler in production); used by the API and `db:cleanup`. Strict RLS requires setting this to the restricted role |
 | `NODE_ENV` | `development` | `development`, `test` or `production` |
 | `HOST` | `0.0.0.0` | Bind address |
 | `PORT` | `3000` | HTTP port |
@@ -86,12 +111,15 @@ issues (values are never printed). `.env` is git-ignored.
 | `APP_URL` | `http://localhost:5173` | Base URL of the **web client** used to build password reset links in emails |
 | `SESSION_LIFETIME_SECONDS` | `2592000` (30 days) | Session lifetime, min 60 |
 | `PASSWORD_RESET_TTL_SECONDS` | `3600` (1 hour) | Reset token lifetime, min 60 |
-| `CLEANUP_INTERVAL_SECONDS` | `86400` (24 hours) | How often the server purges expired auth rows, min 60 |
+| `CLEANUP_INTERVAL_SECONDS` | `86400` (24 hours) | How often the server purges expired auth rows and old AI request metadata, min 60 |
+| `AI_REQUEST_RETENTION_DAYS` | `180` | Retention window for `ai_requests` metadata; rows older than this many days are purged, min 35 |
+| `AI_REQUEST_PURGE_BATCH_SIZE` | `1000` | Maximum `ai_requests` rows selected/deleted per batch (1–10000) |
 | `SMTP_HOST` | unset | SMTP server; if unset in development the app uses an Ethereal test inbox. Required in production |
 | `SMTP_PORT` | `587` | SMTP port (465 implies implicit TLS) |
 | `SMTP_USER` / `SMTP_PASS` | unset | SMTP credentials; `SMTP_PASS` is required if `SMTP_USER` is set |
 | `EMAIL_FROM` | `Habit Diary <noreply@habitdiary.app>` | Sender address |
-| `TEST_DATABASE_URL` | unset | Used by `scripts/test-schema.sh` |
+| `TEST_DATABASE_URL` | unset | Used by `scripts/test-schema.sh` to target an existing disposable database |
+| `TEST_APP_ROLE` | unset | Required with `TEST_DATABASE_URL`: an existing non-owner `NOBYPASSRLS` role used for the RLS checks |
 
 ## Project structure
 
@@ -107,11 +135,14 @@ src/
 │   ├── goal.controller.js
 │   ├── habit.controller.js
 │   ├── health.controller.js
+│   ├── journal.controller.js
 │   ├── milestone.controller.js
 │   ├── profile.controller.js
 │   ├── task.controller.js
 │   └── today.controller.js
-├── db/prisma.js                # PrismaClient singleton using the pg driver adapter
+├── db/
+│   ├── prisma.js               # PrismaClient singleton using the pg driver adapter
+│   └── tenant-context.js       # AsyncLocalStorage tenant tx, set_config(), service proxy
 ├── docs/
 │   └── swagger.js              # OpenAPI components + Swagger UI mounting (/docs, /docs.json)
 ├── lib/
@@ -119,6 +150,7 @@ src/
 │   ├── crypto.js               # random token + SHA-256 hashing
 │   ├── date-only.js            # YYYY-MM-DD validation/conversion + month arithmetic
 │   ├── diary-day.js            # appDay(instant, timezone): 03:00 rollover rule
+│   ├── habit-progress.js       # pure progress, streak and calendar derivation
 │   ├── http-errors.js          # body-parser errors -> AppError (400/413/415)
 │   ├── input-rules.js          # shared title/description/year/date/bool normalizers
 │   ├── mailer.js               # SMTP / Ethereal transport + password reset template
@@ -133,9 +165,11 @@ src/
 │   ├── require-same-origin.js  # CSRF origin check on unsafe methods
 │   └── validate.js             # express-validator chains + 422 formatter
 ├── repositories/               # all Prisma queries
+│   ├── ai-request.repository.js # bounded retention purge of AI request metadata
 │   ├── auth.repository.js
-│   ├── goal.repository.js      # goals, milestones and tasks
+│   ├── goal.repository.js      # goals, milestones, tasks and Today queries
 │   ├── habit.repository.js     # habits, schedules, check-ins, monthly plans, Today
+│   ├── journal.repository.js   # daily journal entries
 │   └── health.repository.js
 ├── routes/
 │   ├── v1/index.js
@@ -143,6 +177,7 @@ src/
 │   ├── v1/checkIns.routes.js   # check-ins by habit and day (/v1/check-ins)
 │   ├── v1/goals.routes.js      # goals, milestones and tasks under a goal (/v1/goals)
 │   ├── v1/habits.routes.js     # habits, schedules, check-ins, plans (/v1/habits)
+│   ├── v1/journal.routes.js    # daily journal entries (/v1/journal)
 │   ├── v1/me.routes.js         # profile & preferences (/v1/me)
 │   ├── v1/milestones.routes.js # milestone read/update/delete (/v1/milestones)
 │   ├── v1/tasks.routes.js      # task read/update/delete (/v1/tasks)
@@ -152,32 +187,46 @@ src/
     ├── goal.service.js
     ├── habit.service.js
     ├── health.service.js
+    ├── journal.service.js
     ├── milestone.service.js
     ├── profile.service.js
-    └── task.service.js
+    ├── retention.service.js      # expired auth + AI metadata retention run
+    ├── task.service.js
+    └── today.service.js
 
 scripts/
-├── cleanup-expired.js          # one-off expired auth-row purge
-└── test-schema.sh              # DB invariant suite (requires local PostgreSQL)
+├── cleanup-expired.js          # one-off expired auth + AI metadata retention purge
+├── setup-rls-role.sql          # grants the restricted runtime role its table/function access
+└── test-schema.sh              # DB invariant + restricted-role RLS suite (requires local PostgreSQL)
 
 tests/
+├── helpers/fake-ai-request-repo.js # in-memory ai_requests for retention tests
 ├── helpers/fake-auth-repo.js   # in-memory repository, fake mailer, stub DB
 ├── helpers/fake-habit-repo.js  # in-memory goals/milestones/tasks/habits/schedules/check-ins/plans
+├── helpers/fake-journal-repo.js # in-memory journal entries
 ├── auth.repository.test.js     # repository query/method tests
 ├── auth.service.test.js        # auth service tests
 ├── daily-tracking.service.test.js # schedule versions, check-ins, skip budget, Today
 ├── diary-day.test.js           # 03:00 rollover boundary + DST tests
 ├── goal-planning.service.test.js  # goals, milestones, tasks rules and ordering
+├── habit-progress.service.test.js # progress/calendar service ownership + validation
+├── habit-progress.test.js      # daily/weekly streaks, pauses, archives, calendars
 ├── habit.service.test.js       # habit + monthly plan validation/service tests
 ├── http.test.js                # HTTP behaviour over real fetch()
-└── profile.service.test.js     # profile validation/update tests
+├── journal.service.test.js     # journal entries + Today tasks/journal/highlights
+├── profile.service.test.js     # profile validation/update tests
+├── retention.service.test.js   # bounded AI metadata purge, cutoff and batching
+└── tenant-context.test.js      # tenant transaction context, nested tx + service proxy
 ```
 
 Request flow: `route -> controller -> service -> repository -> Prisma -> PostgreSQL`.
 Controllers never query Prisma; services never touch Express request/response
 objects except through plain arguments; repositories hold every Prisma query.
+User-scoped services are wrapped so each call runs inside a transaction with
+`app.current_user_id` set for RLS; repositories use the AsyncLocalStorage-aware
+DB proxy so existing query methods automatically share that transaction.
 
-`createApp({ db, env, corsOrigins, mailer, authRepository, habitRepository, goalRepository })`
+`createApp({ db, env, corsOrigins, mailer, authRepository, habitRepository, goalRepository, journalRepository, aiRequestRepository })`
 returns an Express app without listening. Tests inject in-memory repositories
 and a fake mailer; `server.js` is the only place that calls `listen()`.
 
@@ -188,7 +237,7 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
 
 - The spec is assembled by `swagger-jsdoc` from `@openapi` annotations in
   `src/app.js` (health) and `src/routes/v1/*.js` (auth, profile, habits, today,
-  goals, milestones, tasks), merged with reusable components in
+  journal, goals, milestones, tasks), merged with reusable components in
   `src/docs/swagger.js`.
 - Every mounted endpoint is listed with a descriptive summary, operation id, tag
   and documented responses/errors: **Health** (`GET /healthz`), **Auth**
@@ -196,8 +245,9 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
   `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password`,
   `POST /v1/auth/logout`, `POST /v1/auth/logout-all`, `GET /v1/auth/me`,
   `DELETE /v1/auth/account`), **Profile** (`GET /v1/me`, `PATCH /v1/me`),
-  **Habits** (`/v1/habits` CRUD, monthly entries, schedule versions, check-ins
-  and `/v1/check-ins/{habitId}/{day}`), **Today** (`GET /v1/today`),
+  **Habits** (`/v1/habits` CRUD, monthly entries, schedule versions, progress,
+  calendar, check-ins and `/v1/check-ins/{habitId}/{day}`), **Today** (`GET /v1/today`),
+  **Journal** (`GET/PUT /v1/journal` and `GET/PUT/DELETE /v1/journal/{day}`),
   **Goals** (`/v1/goals` CRUD), **Milestones** (`/v1/goals/{goalId}/milestones`
   and `/v1/milestones/{id}`) and **Tasks** (`/v1/goals/{goalId}/tasks` and
   `/v1/tasks/{id}`).
@@ -350,6 +400,8 @@ signed-in user; another account's habit, monthly entry or goal returns `404`.
 | POST | `/habits/:id/schedules` | Appends a schedule version effective on/after the current diary day and returns `201 { "schedule": {...} }`. |
 | GET | `/habits/:id/schedules/effective` | Returns `{ "day", "schedule" }` for the version applicable on `?day=` (default: current diary day); `schedule` is `null` before the habit start date. |
 | PATCH | `/habits/:id/schedules/:effectiveFrom` | Corrects the schedule version effective today in place (today only). |
+| GET | `/habits/:id/progress` | Computed progress and streak as of the user's current diary day; optional `?month=YYYY-MM` selects the summarized month (default current diary month). |
+| GET | `/habits/:id/calendar` | Calendar for `?month=YYYY-MM` (default current diary month) with every day's state and check-in. |
 | GET | `/habits/:id/check-ins` | Lists check-ins in `?from=&to=` (default: current diary month, max 366 days), oldest first, with `skipBudget` for the month of `from`. |
 | PUT | `/habits/:id/check-ins` | Idempotently records/updates a check-in; `day` defaults to the current diary day. Returns `{ "checkIn": {...} }`. |
 | GET | `/check-ins/:habitId/:day` | Returns one check-in as `{ "checkIn": {...} }` or `404`. |
@@ -464,6 +516,57 @@ All routes require a valid session cookie and are scoped to the signed-in user
   `from` (limit is `null` if no schedule covers that month). Ranges over 366
   days or with `from > to` return `422 validation_error`.
 
+### Progress, streaks and calendar
+
+Progress and calendar states are derived on read from check-ins and the
+schedule version in force on each day; no progress table is stored. Both routes
+require a session cookie, scope to the signed-in user (`404 not_found` for
+foreign habits) and validate `month` as `YYYY-MM` (`422 fieldErrors.month`);
+`month` defaults to the current diary month and `asOf` is the user's current
+diary day (03:00 local rollover).
+
+`GET /v1/habits/:id/progress` returns:
+
+```json
+{
+  "asOf": "2026-12-21",
+  "streak": { "current": 4, "mode": "daily", "timesPerWeek": 7, "unit": "days" },
+  "month": { "month": "2026-12", "expected": 10, "done": 4, "skipped": 1, "missed": 4, "pending": 1, "covered": 5 },
+  "total": { "since": "2026-12-01", "expected": 10, "done": 4, "skipped": 1, "missed": 4, "pending": 1, "covered": 5 }
+}
+```
+
+- **Expected days** are schedule days from the habit start date to the current
+  diary day that are not archived, not paused and not future. `skipped` counts
+  toward `covered` (with `done`) and remains an expected day. Today without a
+  check-in is `pending`, not missed; past expected days without a check-in are
+  `missed`. Days after archiving (the earliest `archivedAt` on the habit or its
+  goal, converted to the user's diary day) are excluded from expectations, while
+  earlier history is preserved.
+- **Daily target (`timesPerWeek = 7`)**: a day is satisfied by `done` or
+  `skipped`; the streak counts consecutive satisfied days, and a missed expected
+  day resets it. `streak.mode` is `daily` and `unit` is `days`.
+- **Weekly target (`timesPerWeek < 7`)**: ISO Monday–Sunday weeks. Skipped,
+  paused and archived days are removed from that week's expectations; a week is
+  satisfied when at least `timesPerWeek` days are done, or all expected days
+  when fewer than `timesPerWeek` remain. An unsatisfied completed week resets
+  the streak; the in-progress week is neutral until satisfied, then counts.
+  `streak.mode` is `weekly` and `unit` is `weeks`. The target and streak mode
+  follow the schedule version in force for the evaluated week ending day / today.
+- `month` summarizes only the requested month; `total` summarizes all expected
+  days since the habit started.
+
+`GET /v1/habits/:id/calendar?month=YYYY-MM` returns
+`{ asOf, month, days: [...] }` with every calendar day of the month in order.
+Each day has `{ day, state, expected, paused, checkIn }`:
+
+- `state` is `done`, `skipped`, `missed` (expected past day without a check-in),
+  `pending` (expected today without a check-in yet), `paused`, `future`,
+  `before_start` (before the first schedule version) or `archived` (at/after the
+  archive boundary on non-future days).
+- Schedule versions apply per day; optional check-ins recorded on paused or
+  archived days are still returned in `checkIn` with `expected: false`.
+
 ### Today
 
 `GET /v1/today` returns the aggregate read model for the current diary day
@@ -490,8 +593,50 @@ All routes require a valid session cookie and are scoped to the signed-in user
 Active non-archived habits under active goals whose applicable schedule version
 is not paused are returned, oldest first, with the current schedule, today's
 check-in (or `null`) and the month's skip budget. Archived habits, habits under
-archived goals and paused habits are excluded. Later extensions add tasks,
-journal entries and highlights.
+archived goals and paused habits are excluded.
+
+The response also includes:
+
+- `tasks`: open tasks due today or overdue under active goals, earliest due date
+  first, each with `goalTitle` and `milestoneTitle` (or `null`). Upcoming,
+  undated, completed and archived-goal tasks are excluded.
+- `journalEntry`: today's journal entry (`{ day, body, createdAt, updatedAt }`)
+  or `null` when none exists.
+- `highlights`: `habits` with today's `{ expected, done, skipped }` counts, and
+  `milestones` with `{ total, completed }` counts across active goals plus up to
+  5 incomplete milestones each in `overdue` (`dueDate < diaryDay`), `dueToday`
+  and `upcoming` (`dueDate > diaryDay`), earliest due date first. Milestone
+  highlights carry `id`, `goalId`, `goalTitle`, `title`, `description` and
+  `dueDate`.
+
+## Journal API (`/v1/journal`)
+
+All routes require a valid session cookie and are scoped to the signed-in user.
+There is at most one entry per diary day; `day` defaults to the user's current
+diary day (03:00 local rollover) when omitted from `PUT /v1/journal`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/journal` | Month browse: `?month=YYYY-MM` (default: current diary month) returns `{ "month", "entries": [{ "day", "updatedAt" }] }` for days with entries, oldest first. Bodies are omitted. |
+| PUT | `/journal` | Upserts an entry with body `{ "body", "day"? }`; default day is the current diary day. Returns `{ "entry": {...} }` or `{ "entry": null }` when a blank body clears it. |
+| GET | `/journal/:day` | Returns `{ "entry": { day, body, createdAt, updatedAt } }` or `{ "entry": null }` when no entry exists. |
+| PUT | `/journal/:day` | Upserts the entry for the path day with `{ "body" }` (max 20,000 characters, preserved verbatim). Blank/whitespace-only body deletes the entry and returns `{ "entry": null }`. |
+| DELETE | `/journal/:day` | Deletes the entry and returns `{ "message": "Journal entry deleted." }`; `404 not_found` when absent. |
+
+Journal rules:
+
+- **Day rules.** Past days may be backfilled and edited; entries for future
+  diary days are rejected with `422 journal_day_in_future` (enforced in the
+  service and mapped from the `journal_entries_validate_day` trigger). The
+  default day uses the user's current diary day.
+- **Body rules.** `body` is required on save and must be a string up to 20,000
+  characters; storage keeps the text verbatim. Empty or whitespace-only bodies
+  delete the entry instead of storing a blank (`422 validation_error` with
+  `details.fieldErrors.body` for invalid input).
+- **Timestamps.** `createdAt` is preserved on update and `updatedAt` refreshes;
+  unknown fields are ignored.
+- **Privacy.** Entries are visible only to their owner and journal bodies are
+  never logged; Today includes only the signed-in user's today entry.
 
 ## Goals, milestones and tasks API
 
@@ -548,18 +693,33 @@ the last page. `limit` defaults to 20 and must be 1–100; invalid `limit` or
 
 ## Maintenance
 
-Expired sessions and password resets (and used reset tokens) are purged
+Expired sessions and password resets (and used reset tokens) plus AI request
+metadata older than `AI_REQUEST_RETENTION_DAYS` (default 180) are purged
 automatically every `CLEANUP_INTERVAL_SECONDS` by a timer in `src/server.js`
 (started once immediately, unref'd so it does not hold the process open), or on
-demand with `npm run db:cleanup` for external schedulers.
-The server also logs and shuts down cleanly on `SIGINT`/`SIGTERM` (with a 10 s
-forced-exit fallback) and on unhandled rejections/exceptions.
+demand with `npm run db:cleanup` for external schedulers. Both use the
+restricted runtime connection (`DATABASE_URL_POOLED`) and privileged
+`SECURITY DEFINER` functions, so no owner/migration connection is needed.
+
+- **AI request retention.** `AiRequestRepository.purgeOlderThan(cutoff)`
+  deletes `ai_requests` rows by `created_at < cutoff` in bounded batches of
+  `AI_REQUEST_PURGE_BATCH_SIZE` (default 1,000, max 10,000): it selects batch
+  ids, deletes them, and repeats until no rows remain, using the
+  `ai_requests_created_at_idx` index from migration
+  `4_ai_requests_created_at_index`. It is idempotent and safe to retry; rows at
+  or after the cutoff (including exactly the cutoff) are kept. The service
+  returns/logs counts only (`sessions`, `passwordResets`, `aiRequests`), never
+  row contents or prompts. Failures are logged as structured errors (and the
+  cleanup script exits nonzero) without stopping the server timer.
+- The server also logs and shuts down cleanly on `SIGINT`/`SIGTERM` (with a 10 s
+  forced-exit fallback) and on unhandled rejections/exceptions.
 
 ## Database rules
 
 - **Migrations only — never `prisma db push`.** CHECK constraints, native enum
-  types, triggers, deferred constraint triggers and `app_day()` live in
-  `prisma/migrations/*/migration.sql` and would be dropped by `db push`.
+  types, triggers, deferred constraint triggers, RLS policies, `SECURITY DEFINER`
+  functions and `app_day()` live in `prisma/migrations/*/migration.sql` and
+  would be dropped by `db push`.
 - **The app owns its timezone.** Every "today"/"year" decision goes through
   `app_day(user.timezone)` in SQL or the matching `appDay()` helper in
   `src/lib/diary-day.js` (03:00 local rollover).
@@ -587,6 +747,47 @@ Rules enforced by the database (see the migration for exact definitions):
 | Check-in day within habit start and the user's current diary day; amount rules; skip budget per calendar month | `check_ins_validate` + deferred `check_ins_enforce_skip_budget` triggers |
 | Journal entries cannot be future-dated | `journal_entries_validate_day` trigger |
 | `updated_at` maintained even for raw SQL updates | `touch_updated_at` triggers |
+| Global retention scan of AI request metadata by `created_at` | `ai_requests_created_at_idx` (migration `4_ai_requests_created_at_index`) |
+| Tenant isolation for every user-owned table (`USING` and `WITH CHECK`) | RLS policies in migration `5_row_level_security` |
+
+### Row-level security (migration `5_row_level_security`)
+
+Strict PostgreSQL RLS is a second isolation layer behind application ownership
+checks. All 12 tenant tables have RLS enabled with both `USING` and `WITH CHECK`
+policies keyed by `app_current_user_id()` =
+`nullif(current_setting('app.current_user_id', true), '')::uuid`:
+
+| Tables | Policy predicate |
+| --- | --- |
+| `users` | `id = app_current_user_id()` |
+| `sessions`, `password_resets`, `goals`, `journal_entries`, `ai_requests` | `user_id = app_current_user_id()` |
+| `milestones`, `habits`, `tasks` | `app_is_goal_owner(goal_id)` (goal belongs to the current user) |
+| `habit_schedules`, `habit_months`, `check_ins` | `app_is_habit_owner(habit_id)` (habit -> goal belongs to the current user) |
+
+- **Two roles.** The migration owner (`DATABASE_URL`) owns the tables and
+  `SECURITY DEFINER` functions and bypasses RLS as expected. The runtime role
+  (`DATABASE_URL_POOLED`, e.g. `habit_diary_app`) must be non-owner,
+  `NOSUPERUSER` and `NOBYPASSRLS`. `scripts/setup-rls-role.sql` grants only DML
+  on the 12 application tables, sequence usage, schema usage and `EXECUTE` on
+  the helper/privileged functions; `_prisma_migrations` is intentionally not
+  granted. Re-run it after migrations that add tables or when provisioning a
+  differently named role.
+- **Transaction-scoped tenant context.** `createApp()` wraps repositories with
+  `createTenantDb` and wraps user-facing services with `wrapTenantService`.
+  Each user-scoped call runs inside an interactive Prisma transaction that first
+  executes `SELECT set_config('app.current_user_id', $1, true)` (transaction-local
+  `SET LOCAL` semantics, safe with connection pooling). `AsyncLocalStorage`
+  routes every repository query to that transaction, so existing repository
+  methods work unchanged; nested service/repository transactions reuse the
+  active transaction, switching users inside one is rejected, and no-context
+  queries see zero rows and cannot write.
+- **Pre-auth and maintenance paths.** Login/register email lookup, session token
+  lookup, password-reset token lookup, logout session deletion, expired-auth
+  purge and bounded AI-metadata purge run through narrow `SECURITY DEFINER`
+  functions with a locked `search_path`, revoked from `PUBLIC` and granted only
+  to the runtime role. Account creation sets context to the new user id;
+  sessions/password resets and the atomic reset consumption transaction run in
+  that user's context.
 
 Rules that remain application responsibilities: authorization/ownership
 checks on every query (foreign resources return `404`), archiving hides records
@@ -610,8 +811,17 @@ in the past, AI caps/retention, and validation of user input lengths.
   archive/unarchive, deletion, CSRF and cross-account isolation), daily
   tracking (append-only schedule versions, today-only correction, immutable
   unit, idempotent check-ins/backfill, measurable vs yes/no rules, skip budget
-  and month reset, archived/paused behavior, `getToday()` rollover and
-  future-version resolution), goals/milestones/tasks (year default and
+  and month reset, archived/paused behavior, Today rollover and
+  future-version resolution), journal (upsert/clear/delete, default diary day,
+  03:00 rollover, backfill, future-day rejection, month browse, body validation
+  and cross-account isolation), Today extensions (due/overdue open tasks,
+  today's journal entry, habit/milestone highlights and archived-goal
+  exclusions), habit progress/streaks/calendar (daily and weekly targets, ISO
+  weeks, pauses, skips, backfills, archive boundaries, pending today, month and
+  lifetime totals, schedule versions per day, ownership and validation),
+  retention cleanup (expired auth rows, bounded `ai_requests` batches, cutoff
+  boundary, configurable retention window and idempotent reruns),
+  goals/milestones/tasks (year default and
   validation, archive lifecycle and archived filter, counts/progress, hidden
   default goal exclusion, milestone positions/atomic reorder/completion toggles,
   milestone deletion unlink, cross-goal task milestone 422, due-state filters
@@ -624,15 +834,20 @@ in the past, AI caps/retention, and validation of user input lengths.
   that `/docs` serves Swagger UI with its bundle reachable, and that
   `DOCS_ENABLED=false` disables both docs routes.
 - `npm run test:schema` (or `bash scripts/test-schema.sh`) creates a throwaway
-  database on the local PostgreSQL socket, runs `prisma migrate deploy`, asserts
-  `prisma migrate diff` reports no drift, then executes the database invariant
-  checks (88 checks, including the email/password and reset tables added in
-  `1_email_auth`, the removal of email-verification structures in
-  `2_drop_email_verification`, and milestone descriptions, default-goal marker
-  and per-habit monthly plans in `3_habit_months_and_milestone_description`).
-  Set `TEST_DATABASE_URL` to use an existing
-  disposable database. Requires `psql`, `createdb`, `dropdb`. This is separate
-  from `npm test` because it needs PostgreSQL.
+  database and a temporary restricted `NOBYPASSRLS` role on the local PostgreSQL
+  socket, runs `prisma migrate deploy`, applies `scripts/setup-rls-role.sql`,
+  asserts `prisma migrate diff` reports no drift, then executes 119 database
+  checks: the original schema invariants (including migrations
+  `1_email_auth`, `2_drop_email_verification`,
+  `3_habit_months_and_milestone_description` and
+  `4_ai_requests_created_at_index`) plus restricted-role RLS checks (no-context
+  reads return zero rows, cross-tenant select/update/delete/insert/reparent
+  denied, own CRUD succeeds, account deletion cascades, pre-auth functions work
+  without context, global auth/AI retention purges still work in batches, and
+  `_prisma_migrations` is inaccessible). Requires `psql`, `createdb`, `dropdb`.
+  Set `TEST_DATABASE_URL` to use an existing disposable database and
+  `TEST_APP_ROLE` to an existing non-owner `NOBYPASSRLS` role. This suite is
+  separate from `npm test` because it needs PostgreSQL.
 
 ## Deviations from the specification
 
@@ -667,7 +882,26 @@ in the past, AI caps/retention, and validation of user input lengths.
   `checkin_before_start`, `checkin_in_future`, `amount_required`,
   `invalid_amount`, `amount_not_allowed`, `schedule_exists`,
   `schedule_effective_in_past`, `schedule_not_editable`, `unit_immutable`).
+  Journal entries use `journal_day_in_future` for future-dated saves.
   Goals created implicitly by habits use the hidden per-year default goal and
   are intentionally absent from goal endpoints. Goal and task lists are cursor
   paginated (`{ items, nextCursor }`), while milestone lists are bounded plain
   arrays.
+- **Derived progress and calendar (FR-HAB-09, FR-CHK-07):** no progress or
+  archive-history tables were added. Progress and streak states are computed on
+  read from check-ins, schedule versions and archive boundaries, with a pending
+  today that becomes missed only after the diary-day rollover. The calendar
+  exposes `before_start` and `archived` in addition to the required `done`,
+  `skipped`, `missed`, `paused` and `future` states.
+- **AI request retention (FR-DATA-01):** metadata is purged in bounded batches
+  only after the configurable `AI_REQUEST_RETENTION_DAYS` window (default 180,
+  minimum 35), with batch size `AI_REQUEST_PURGE_BATCH_SIZE`; migration
+  `4_ai_requests_created_at_index` adds the global `created_at` index used by
+  the purge. Only counts are logged; failure handling relies on structured
+  error logs and the cleanup script's nonzero exit.
+- **Strict RLS (`5_row_level_security`):** table owners bypass RLS, so runtime
+  uses a separate non-owner `NOBYPASSRLS` role while the migration owner keeps
+  schema/function ownership. Because pre-auth lookups and cross-tenant cleanup
+  cannot have a user context, those narrow paths use `SECURITY DEFINER`
+  functions rather than broad grants; password hashes remain available only to
+  the login email lookup function for bcrypt verification.

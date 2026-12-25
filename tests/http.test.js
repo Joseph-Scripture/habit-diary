@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { createApp } from "../src/app.js";
 import { FakeAuthRepo, createFakeMailer, testEnv, stubDb } from "./helpers/fake-auth-repo.js";
 import { FakeHabitRepo } from "./helpers/fake-habit-repo.js";
+import { FakeJournalRepo } from "./helpers/fake-journal-repo.js";
 import { appDay } from "../src/lib/diary-day.js";
 import { addDays, addMonths, monthStartOf } from "../src/lib/date-only.js";
 
@@ -12,6 +13,7 @@ const PASSWORD = "Correct-Horse-9";
 async function start(overrides = {}) {
   const repo = overrides.repo || new FakeAuthRepo();
   const habitRepo = overrides.habitRepo || new FakeHabitRepo();
+  const journalRepo = overrides.journalRepo || new FakeJournalRepo();
   const mailer = overrides.mailer || createFakeMailer();
   const env = { ...testEnv, ...(overrides.env || {}) };
   const app = createApp({
@@ -22,6 +24,7 @@ async function start(overrides = {}) {
     authRepository: repo,
     habitRepository: habitRepo,
     goalRepository: overrides.goalRepository || habitRepo,
+    journalRepository: journalRepo,
   });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -31,6 +34,7 @@ async function start(overrides = {}) {
     base,
     repo,
     habitRepo,
+    journalRepo,
     mailer,
     env,
     close: () => new Promise((resolve) => server.close(resolve)),
@@ -796,6 +800,7 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "Profile",
     "Habits",
     "Today",
+    "Journal",
     "Goals",
     "Milestones",
     "Tasks",
@@ -822,12 +827,19 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "post /v1/habits/{id}/schedules": "Add a new schedule version",
     "get /v1/habits/{id}/schedules/effective": "Get the schedule version applicable on a day",
     "patch /v1/habits/{id}/schedules/{effectiveFrom}": "Correct today's schedule version in place",
+    "get /v1/habits/{id}/progress": "Get computed progress and streak for a habit",
+    "get /v1/habits/{id}/calendar": "Get a habit's check-in calendar for a month",
     "get /v1/habits/{id}/check-ins": "List a habit's check-ins for a date range",
     "put /v1/habits/{id}/check-ins": "Record or update today's check-in (default day)",
     "get /v1/check-ins/{habitId}/{day}": "Get one check-in by habit and day",
     "put /v1/check-ins/{habitId}/{day}": "Record or update a check-in for a day",
     "delete /v1/check-ins/{habitId}/{day}": "Clear a check-in",
     "get /v1/today": "Get the Today view for the current diary day",
+    "get /v1/journal": "List days with journal entries in a month",
+    "put /v1/journal": "Save today's journal entry (default diary day)",
+    "get /v1/journal/{day}": "Get a journal entry for a day",
+    "put /v1/journal/{day}": "Save or clear a journal entry for a day",
+    "delete /v1/journal/{day}": "Delete a journal entry",
     "get /v1/goals": "List the signed-in user's goals",
     "post /v1/goals": "Create a goal",
     "get /v1/goals/{id}": "Get a goal with milestones, habits, tasks and progress",
@@ -879,12 +891,19 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     ["/v1/habits/{id}/schedules", "post"],
     ["/v1/habits/{id}/schedules/effective", "get"],
     ["/v1/habits/{id}/schedules/{effectiveFrom}", "patch"],
+    ["/v1/habits/{id}/progress", "get"],
+    ["/v1/habits/{id}/calendar", "get"],
     ["/v1/habits/{id}/check-ins", "get"],
     ["/v1/habits/{id}/check-ins", "put"],
     ["/v1/check-ins/{habitId}/{day}", "get"],
     ["/v1/check-ins/{habitId}/{day}", "put"],
     ["/v1/check-ins/{habitId}/{day}", "delete"],
     ["/v1/today", "get"],
+    ["/v1/journal", "get"],
+    ["/v1/journal", "put"],
+    ["/v1/journal/{day}", "get"],
+    ["/v1/journal/{day}", "put"],
+    ["/v1/journal/{day}", "delete"],
     ["/v1/goals", "get"],
     ["/v1/goals", "post"],
     ["/v1/goals/{id}", "get"],
@@ -926,8 +945,20 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "TaskResponse",
     "TaskListResponse",
     "TodayResponse",
+    "TodayTask",
+    "TodayMilestone",
+    "TodayHighlights",
+    "JournalEntry",
+    "JournalEntryResponse",
+    "JournalMonthResponse",
+    "SaveJournalEntryRequest",
     "CheckInResponse",
     "ScheduleResponse",
+    "HabitProgressResponse",
+    "HabitStreak",
+    "HabitProgressCounts",
+    "HabitCalendarResponse",
+    "HabitCalendarDay",
   ]) {
     assert.ok(spec.components.schemas[name], `missing schema ${name}`);
   }
@@ -1897,4 +1928,238 @@ test("goals, milestones and tasks API: CRUD, filters, unlink, ownership and CSRF
   assert.equal((await request(app.base, `/v1/goals/${goalB.id}`, { method: "GET", cookie: aliceCookie })).res.status, 404);
   assert.equal((await request(app.base, `/v1/milestones/${mOther.id}`, { method: "GET", cookie: aliceCookie })).res.status, 404);
   assert.equal((await request(app.base, `/v1/goals/${goalA.id}`, { method: "GET", cookie: aliceCookie })).res.status, 200);
+});
+
+test("journal API: daily entries, month browse, validation, ownership and Today integration", async (t) => {
+  const app = await start();
+  t.after(() => app.close());
+
+  for (const [path, method] of [
+    ["/v1/journal", "GET"],
+    ["/v1/journal", "PUT"],
+    ["/v1/journal/2026-12-21", "GET"],
+    ["/v1/journal/2026-12-21", "PUT"],
+    ["/v1/journal/2026-12-21", "DELETE"],
+  ]) {
+    assert.equal((await request(app.base, path, { method })).res.status, 401, `${method} ${path}`);
+  }
+
+  await request(app.base, "/v1/auth/register", { body: { email: "alice@example.com", password: PASSWORD } });
+  await request(app.base, "/v1/auth/register", { body: { email: "bob@example.com", password: PASSWORD } });
+  const aliceCookie = await loginAs(app.base, "alice@example.com");
+  const bobCookie = await loginAs(app.base, "bob@example.com");
+  const authHeaders = { origin: ORIGIN };
+
+  const today = appDay(new Date(), "Africa/Douala");
+  const currentMonth = today.slice(0, 7);
+  const pastDay = addDays(today, -1);
+
+  const emptyMonth = await request(app.base, "/v1/journal", { method: "GET", cookie: aliceCookie });
+  assert.equal(emptyMonth.res.status, 200);
+  assert.deepEqual(emptyMonth.data, { month: currentMonth, entries: [] });
+  const missing = await request(app.base, `/v1/journal/${today}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(missing.res.status, 200);
+  assert.deepEqual(missing.data, { entry: null });
+
+  const bodyText = "  Line one\nLine two  ";
+  const created = await request(app.base, `/v1/journal/${today}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { body: bodyText },
+  });
+  assert.equal(created.res.status, 200);
+  assert.equal(created.data.entry.day, today);
+  assert.equal(created.data.entry.body, bodyText);
+  assert.ok(created.data.entry.createdAt);
+  const createdAt = created.data.entry.createdAt;
+
+  const updated = await request(app.base, `/v1/journal/${today}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { body: "Updated note" },
+  });
+  assert.equal(updated.res.status, 200);
+  assert.equal(updated.data.entry.body, "Updated note");
+  assert.equal(updated.data.entry.createdAt, createdAt);
+
+  // PUT /v1/journal defaults the day to the current diary day.
+  const defaultDay = await request(app.base, "/v1/journal", {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { body: "Today's default-day note" },
+  });
+  assert.equal(defaultDay.res.status, 200);
+  assert.equal(defaultDay.data.entry.day, today);
+  assert.equal(defaultDay.data.entry.body, "Today's default-day note");
+
+  const past = await request(app.base, `/v1/journal/${pastDay}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { body: "Backfilled note" },
+  });
+  assert.equal(past.res.status, 200);
+  assert.equal(past.data.entry.day, pastDay);
+
+  const expectedByMonth = new Map();
+  for (const day of [pastDay, today]) {
+    const month = day.slice(0, 7);
+    if (!expectedByMonth.has(month)) expectedByMonth.set(month, []);
+    expectedByMonth.get(month).push(day);
+  }
+  for (const [month, days] of expectedByMonth) {
+    const listed = await request(app.base, `/v1/journal?month=${month}`, { method: "GET", cookie: aliceCookie });
+    assert.equal(listed.res.status, 200);
+    assert.equal(listed.data.month, month);
+    assert.deepEqual(listed.data.entries.map((entry) => entry.day), days.sort());
+  }
+
+  const futureDay = addDays(today, 2);
+  const futurePut = await request(app.base, `/v1/journal/${futureDay}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { body: "Future" },
+  });
+  assert.equal(futurePut.res.status, 422);
+  assert.equal(futurePut.data.error.code, "journal_day_in_future");
+  const futureGet = await request(app.base, `/v1/journal/${futureDay}`, { method: "GET", cookie: aliceCookie });
+  assert.equal(futureGet.res.status, 422);
+  assert.equal(futureGet.data.error.code, "journal_day_in_future");
+
+  // Validation errors use fieldErrors.
+  for (const [body, field] of [
+    [{}, "body"],
+    [{ body: 123 }, "body"],
+    [{ body: "x".repeat(20001) }, "body"],
+  ]) {
+    const res = await request(app.base, `/v1/journal/${today}`, {
+      method: "PUT",
+      cookie: aliceCookie,
+      headers: authHeaders,
+      body,
+    });
+    assert.equal(res.res.status, 422);
+    assert.equal(res.data.error.code, "validation_error");
+    assert.ok(res.data.error.details.fieldErrors[field], `${field} should be reported`);
+  }
+  const badDay = await request(app.base, "/v1/journal/2026-02-30", { method: "GET", cookie: aliceCookie });
+  assert.equal(badDay.res.status, 422);
+  assert.ok(badDay.data.error.details.fieldErrors.day);
+  const badMonth = await request(app.base, "/v1/journal?month=2026-13", { method: "GET", cookie: aliceCookie });
+  assert.equal(badMonth.res.status, 422);
+  assert.ok(badMonth.data.error.details.fieldErrors.month);
+
+  // Whitespace-only body deletes an existing entry; explicit delete returns 404 afterwards.
+  const cleared = await request(app.base, `/v1/journal/${pastDay}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { body: "   \n " },
+  });
+  assert.equal(cleared.res.status, 200);
+  assert.deepEqual(cleared.data, { entry: null });
+  assert.deepEqual(
+    (await request(app.base, `/v1/journal/${pastDay}`, { method: "GET", cookie: aliceCookie })).data,
+    { entry: null },
+  );
+  const deleted = await request(app.base, `/v1/journal/${today}`, {
+    method: "DELETE",
+    cookie: aliceCookie,
+    headers: authHeaders,
+  });
+  assert.equal(deleted.res.status, 200);
+  assert.equal(deleted.data.message, "Journal entry deleted.");
+  const deletedAgain = await request(app.base, `/v1/journal/${today}`, {
+    method: "DELETE",
+    cookie: aliceCookie,
+    headers: authHeaders,
+  });
+  assert.equal(deletedAgain.res.status, 404);
+
+  // Ownership: Bob sees only his own journal.
+  await request(app.base, `/v1/journal/${pastDay}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { body: "Alice private note" },
+  });
+  const bobGet = await request(app.base, `/v1/journal/${pastDay}`, { method: "GET", cookie: bobCookie });
+  assert.equal(bobGet.res.status, 200);
+  assert.deepEqual(bobGet.data, { entry: null });
+  const bobMonth = await request(app.base, `/v1/journal?month=${pastDay.slice(0, 7)}`, { method: "GET", cookie: bobCookie });
+  assert.deepEqual(bobMonth.data.entries, []);
+  const bobDelete = await request(app.base, `/v1/journal/${pastDay}`, {
+    method: "DELETE",
+    cookie: bobCookie,
+    headers: authHeaders,
+  });
+  assert.equal(bobDelete.res.status, 404);
+  await request(app.base, `/v1/journal/${pastDay}`, {
+    method: "PUT",
+    cookie: bobCookie,
+    headers: authHeaders,
+    body: { body: "Bob note" },
+  });
+  assert.equal(
+    (await request(app.base, `/v1/journal/${pastDay}`, { method: "GET", cookie: aliceCookie })).data.entry.body,
+    "Alice private note",
+  );
+
+  // Today exposes today's entry, due/overdue tasks and milestone highlights.
+  await request(app.base, `/v1/journal/${today}`, {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { body: "Today's note" },
+  });
+  const goal = (await request(app.base, "/v1/goals", {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Read more books" },
+  })).data.goal;
+  const msToday = (await request(app.base, `/v1/goals/${goal.id}/milestones`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Start chapter one", dueDate: today },
+  })).data.milestone;
+  const taskToday = (await request(app.base, `/v1/goals/${goal.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Read chapter one", dueDate: today, milestoneId: msToday.id },
+  })).data.task;
+  await request(app.base, `/v1/goals/${goal.id}/tasks`, {
+    method: "POST",
+    cookie: aliceCookie,
+    headers: authHeaders,
+    body: { title: "Future task", dueDate: addDays(today, 3) },
+  });
+
+  const todayView = await request(app.base, "/v1/today", { method: "GET", cookie: aliceCookie });
+  assert.equal(todayView.res.status, 200);
+  assert.equal(todayView.data.journalEntry.day, today);
+  assert.equal(todayView.data.journalEntry.body, "Today's note");
+  assert.deepEqual(todayView.data.tasks.map((task) => task.id), [taskToday.id]);
+  assert.equal(todayView.data.tasks[0].goalTitle, "Read more books");
+  assert.equal(todayView.data.tasks[0].milestoneTitle, "Start chapter one");
+  assert.deepEqual(todayView.data.highlights.milestones, {
+    total: 1,
+    completed: 0,
+    overdue: [],
+    dueToday: [{
+      id: msToday.id,
+      goalId: goal.id,
+      goalTitle: "Read more books",
+      title: "Start chapter one",
+      description: null,
+      dueDate: today,
+    }],
+    upcoming: [],
+  });
 });

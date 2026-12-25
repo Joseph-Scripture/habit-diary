@@ -2,9 +2,9 @@ import { Router } from "express";
 import { TodayController } from "../../controllers/today.controller.js";
 import { authenticate } from "../../middlewares/authenticate.js";
 
-export function createTodayRouter(habitService) {
+export function createTodayRouter(todayService) {
   const router = Router();
-  const ctrl = new TodayController(habitService);
+  const ctrl = new TodayController(todayService);
 
   router.use(authenticate);
 
@@ -20,7 +20,10 @@ export function createTodayRouter(habitService) {
    *       are expected today, each with its applicable schedule version, today's check-in
    *       (or null), and the current month's skip budget (`used`, `limit`, `remaining`).
    *       Archived habits, habits under archived goals and habits paused today are
-   *       excluded. Future extensions add due tasks, the journal entry and highlights.
+   *       excluded. Also returns open tasks due today or overdue (earliest due date
+   *       first), today's journal entry (or null), and progress highlights: milestone
+   *       counts with overdue/due-today/upcoming incomplete milestones (up to 5 each)
+   *       under active goals, plus expected/done/skipped habit counts for today.
    *     operationId: getToday
    *     security:
    *       - sessionCookie: []

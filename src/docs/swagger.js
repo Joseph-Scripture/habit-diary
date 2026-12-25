@@ -42,6 +42,10 @@ const definition = {
       description: "Aggregate read model for the current diary day",
     },
     {
+      name: "Journal",
+      description: "One daily journal entry per diary day, editable and browsable by month",
+    },
+    {
       name: "Goals",
       description: "Yearly goals, counts, archive lifecycle and detail views",
     },
@@ -381,6 +385,90 @@ const definition = {
           },
         },
       },
+      HabitProgressCounts: {
+        type: "object",
+        properties: {
+          expected: { type: "integer", example: 10 },
+          done: { type: "integer", example: 4 },
+          skipped: { type: "integer", example: 1 },
+          missed: { type: "integer", example: 4 },
+          pending: { type: "integer", example: 1 },
+          covered: { type: "integer", example: 5 },
+        },
+      },
+      HabitStreak: {
+        type: "object",
+        properties: {
+          current: { type: "integer", example: 4 },
+          mode: { type: "string", enum: ["daily", "weekly"], example: "daily" },
+          timesPerWeek: { type: "integer", minimum: 1, maximum: 7, example: 7 },
+          unit: { type: "string", enum: ["days", "weeks"], example: "days" },
+        },
+      },
+      HabitProgressResponse: {
+        type: "object",
+        properties: {
+          asOf: { type: "string", format: "date", example: "2026-12-21" },
+          streak: { $ref: "#/components/schemas/HabitStreak" },
+          month: {
+            allOf: [
+              { $ref: "#/components/schemas/HabitProgressCounts" },
+              {
+                type: "object",
+                properties: { month: { type: "string", example: "2026-12" } },
+              },
+            ],
+          },
+          total: {
+            allOf: [
+              { $ref: "#/components/schemas/HabitProgressCounts" },
+              {
+                type: "object",
+                properties: {
+                  since: { type: "string", format: "date", example: "2026-12-01" },
+                },
+              },
+            ],
+          },
+        },
+      },
+      HabitCalendarDay: {
+        type: "object",
+        properties: {
+          day: { type: "string", format: "date", example: "2026-12-21" },
+          state: {
+            type: "string",
+            enum: [
+              "done",
+              "skipped",
+              "missed",
+              "pending",
+              "paused",
+              "future",
+              "before_start",
+              "archived",
+            ],
+            example: "done",
+          },
+          expected: { type: "boolean", example: true },
+          paused: { type: "boolean", example: false },
+          checkIn: {
+            allOf: [{ $ref: "#/components/schemas/CheckIn" }],
+            nullable: true,
+          },
+        },
+      },
+      HabitCalendarResponse: {
+        type: "object",
+        properties: {
+          asOf: { type: "string", format: "date", example: "2026-12-21" },
+          month: { type: "string", example: "2026-12" },
+          days: {
+            type: "array",
+            items: { $ref: "#/components/schemas/HabitCalendarDay" },
+          },
+        },
+      },
       TodayHabit: {
         type: "object",
         properties: {
@@ -402,12 +490,120 @@ const definition = {
           skipBudget: { $ref: "#/components/schemas/SkipBudget" },
         },
       },
+      TodayTask: {
+        allOf: [
+          { $ref: "#/components/schemas/Task" },
+          {
+            type: "object",
+            properties: {
+              goalTitle: { type: "string", nullable: true, example: "Read more books" },
+              milestoneTitle: { type: "string", nullable: true, example: "Finish first book" },
+            },
+          },
+        ],
+      },
+      TodayMilestone: {
+        type: "object",
+        properties: {
+          id: { type: "integer", example: 1 },
+          goalId: { type: "integer", example: 1 },
+          goalTitle: { type: "string", nullable: true, example: "Read more books" },
+          title: { type: "string", example: "Finish first book" },
+          description: { type: "string", nullable: true },
+          dueDate: { type: "string", format: "date", nullable: true, example: "2026-12-24" },
+        },
+      },
+      TodayHighlights: {
+        type: "object",
+        properties: {
+          habits: {
+            type: "object",
+            properties: {
+              expected: { type: "integer", example: 2 },
+              done: { type: "integer", example: 1 },
+              skipped: { type: "integer", example: 0 },
+            },
+          },
+          milestones: {
+            type: "object",
+            properties: {
+              total: { type: "integer", example: 4 },
+              completed: { type: "integer", example: 1 },
+              overdue: { type: "array", items: { $ref: "#/components/schemas/TodayMilestone" } },
+              dueToday: { type: "array", items: { $ref: "#/components/schemas/TodayMilestone" } },
+              upcoming: { type: "array", items: { $ref: "#/components/schemas/TodayMilestone" } },
+            },
+          },
+        },
+      },
+      JournalEntry: {
+        type: "object",
+        properties: {
+          day: { type: "string", format: "date", example: "2026-12-21" },
+          body: { type: "string", maxLength: 20000, example: "Woke up early and finished my run." },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      JournalEntryResponse: {
+        type: "object",
+        properties: {
+          entry: {
+            allOf: [{ $ref: "#/components/schemas/JournalEntry" }],
+            nullable: true,
+          },
+        },
+      },
+      JournalMonthResponse: {
+        type: "object",
+        properties: {
+          month: { type: "string", example: "2026-12" },
+          entries: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                day: { type: "string", format: "date", example: "2026-12-21" },
+                updatedAt: { type: "string", format: "date-time" },
+              },
+            },
+          },
+        },
+      },
+      SaveJournalEntryRequest: {
+        type: "object",
+        required: ["body"],
+        properties: {
+          body: {
+            type: "string",
+            maxLength: 20000,
+            description: "Non-blank text creates/updates the entry; an empty or whitespace-only body deletes it.",
+            example: "A short note about the day.",
+          },
+          day: {
+            type: "string",
+            format: "date",
+            description: "Only on PUT /v1/journal: optional day, defaults to the current diary day.",
+            example: "2026-12-21",
+          },
+        },
+      },
       TodayResponse: {
         type: "object",
         properties: {
           diaryDay: { type: "string", format: "date", example: "2026-12-21" },
           timezone: { type: "string", example: "Africa/Douala" },
           habits: { type: "array", items: { $ref: "#/components/schemas/TodayHabit" } },
+          tasks: {
+            type: "array",
+            description: "Open tasks due today or overdue, earliest due date first.",
+            items: { $ref: "#/components/schemas/TodayTask" },
+          },
+          journalEntry: {
+            allOf: [{ $ref: "#/components/schemas/JournalEntry" }],
+            nullable: true,
+          },
+          highlights: { $ref: "#/components/schemas/TodayHighlights" },
         },
       },
       GoalCounts: {
@@ -757,6 +953,13 @@ const definition = {
         required: true,
         schema: { type: "string", format: "date" },
         description: "Diary day (YYYY-MM-DD).",
+      },
+      JournalDay: {
+        in: "path",
+        name: "day",
+        required: true,
+        schema: { type: "string", format: "date", example: "2026-12-21" },
+        description: "Diary day (YYYY-MM-DD); must not be after the current diary day.",
       },
       GoalId: {
         in: "path",

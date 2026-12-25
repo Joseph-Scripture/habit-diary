@@ -15,6 +15,8 @@ import {
   updateTodayScheduleRules,
   listCheckInsRules,
   upsertCheckInRules,
+  getHabitProgressRules,
+  getHabitCalendarRules,
 } from "../../middlewares/validate.js";
 
 export function createHabitsRouter(habitService) {
@@ -466,6 +468,94 @@ export function createHabitsRouter(habitService) {
     validate(...updateTodayScheduleRules),
     ctrl.updateSchedule,
   );
+
+  /**
+   * @openapi
+   * /v1/habits/{id}/progress:
+   *   get:
+   *     tags: [Habits]
+   *     summary: Get computed progress and streak for a habit
+   *     description: >-
+   *       Derives progress from the habit's schedule versions, check-ins and archive
+   *       boundaries as of the signed-in user's current diary day (03:00 local
+   *       rollover). `month` defaults to the current diary month. Daily-target
+   *       habits (`timesPerWeek = 7`) count consecutive satisfied days where a day is
+   *       done or skipped; weekly-target habits (`timesPerWeek < 7`) use ISO weeks
+   *       (Monday–Sunday), remove paused/skipped days from that week's expectations,
+   *       and require at least N done days (or all remaining expected days when fewer
+   *       than N remain). Today without a check-in is pending, not missed, and does
+   *       not reset a streak; an unrecorded expected past day is missed. The response
+   *       includes the definition actually applied. Archived periods and paused days
+   *       are excluded from expectations. Another user's habit returns `404`.
+   *     operationId: getHabitProgress
+   *     security:
+   *       - sessionCookie: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/HabitId'
+   *       - in: query
+   *         name: month
+   *         required: false
+   *         schema: { type: string, pattern: '^\\d{4}-\\d{2}$', example: "2026-12" }
+   *         description: Calendar month to summarize in YYYY-MM; defaults to the current diary month.
+   *     responses:
+   *       200:
+   *         description: Computed streak and progress counts.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/HabitProgressResponse'
+   *       401:
+   *         $ref: '#/components/responses/Unauthenticated'
+   *       404:
+   *         $ref: '#/components/responses/NotFound'
+   *       422:
+   *         $ref: '#/components/responses/ValidationError'
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   */
+  router.get("/:id/progress", validate(...getHabitProgressRules), ctrl.getProgress);
+
+  /**
+   * @openapi
+   * /v1/habits/{id}/calendar:
+   *   get:
+   *     tags: [Habits]
+   *     summary: Get a habit's check-in calendar for a month
+   *     description: >-
+   *       Returns every calendar day of `month` (defaults to the current diary month)
+   *       with the state derived from the schedule version in force on that day:
+   *       `done`, `skipped`, `missed` (expected past day without a check-in),
+   *       `pending` (expected today without a check-in yet), `paused`, `future`,
+   *       `before_start`, or `archived`. Paused days may still carry an optional
+   *       check-in, exposed via `checkIn`. Future days are never marked missed.
+   *       Another user's habit returns `404`.
+   *     operationId: getHabitCalendar
+   *     security:
+   *       - sessionCookie: []
+   *     parameters:
+   *       - $ref: '#/components/parameters/HabitId'
+   *       - in: query
+   *         name: month
+   *         required: false
+   *         schema: { type: string, pattern: '^\\d{4}-\\d{2}$', example: "2026-12" }
+   *         description: Calendar month in YYYY-MM; defaults to the current diary month.
+   *     responses:
+   *       200:
+   *         description: Calendar days for the month.
+   *         content:
+   *           application/json:
+   *             schema:
+   *               $ref: '#/components/schemas/HabitCalendarResponse'
+   *       401:
+   *         $ref: '#/components/responses/Unauthenticated'
+   *       404:
+   *         $ref: '#/components/responses/NotFound'
+   *       422:
+   *         $ref: '#/components/responses/ValidationError'
+   *       429:
+   *         $ref: '#/components/responses/RateLimited'
+   */
+  router.get("/:id/calendar", validate(...getHabitCalendarRules), ctrl.getCalendar);
 
   /**
    * @openapi

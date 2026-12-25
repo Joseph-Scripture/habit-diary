@@ -10,12 +10,18 @@ import { mountApiDocs } from "./docs/swagger.js";
 import { createV1Router } from "./routes/v1/index.js";
 import { HealthController } from "./controllers/health.controller.js";
 import { HealthRepository } from "./repositories/health.repository.js";
+import { createTenantDb, wrapTenantService } from "./db/tenant-context.js";
 import { HealthService } from "./services/health.service.js";
 import { AuthRepository } from "./repositories/auth.repository.js";
 import { AuthService } from "./services/auth.service.js";
+import { AiRequestRepository } from "./repositories/ai-request.repository.js";
+import { RetentionService } from "./services/retention.service.js";
 import { ProfileService } from "./services/profile.service.js";
 import { HabitRepository } from "./repositories/habit.repository.js";
 import { HabitService } from "./services/habit.service.js";
+import { JournalRepository } from "./repositories/journal.repository.js";
+import { JournalService } from "./services/journal.service.js";
+import { TodayService } from "./services/today.service.js";
 import { GoalRepository } from "./repositories/goal.repository.js";
 import { GoalService } from "./services/goal.service.js";
 import { MilestoneService } from "./services/milestone.service.js";
@@ -42,6 +48,8 @@ export function createApp({
   authRepository,
   habitRepository,
   goalRepository,
+  journalRepository,
+  aiRequestRepository,
 }) {
   const app = express();
 
@@ -54,16 +62,32 @@ export function createApp({
   const healthService = new HealthService(healthRepo);
   const healthController = new HealthController(healthService);
 
-  const authRepo = authRepository || new AuthRepository(db);
+  // All repository defaults use this proxy; user-scoped services run inside a
+  // transaction that sets app.current_user_id for PostgreSQL RLS.
+  const tenantDb = createTenantDb(db);
+
+  const authRepo = authRepository || new AuthRepository(tenantDb);
   const authService = new AuthService(authRepo, env, mailer);
-  const profileService = new ProfileService(authRepo);
-  const habitRepo = habitRepository || new HabitRepository(db);
-  const habitService = new HabitService(habitRepo, authRepo);
-  const goalRepo = goalRepository || new GoalRepository(db);
-  const goalService = new GoalService(goalRepo, authRepo);
-  const milestoneService = new MilestoneService(goalRepo, authRepo);
-  const taskService = new TaskService(goalRepo, authRepo);
+  const aiRequestRepo = aiRequestRepository || new AiRequestRepository(tenantDb);
+  const retentionService = new RetentionService(authRepo, aiRequestRepo, {
+    retentionDays: env.AI_REQUEST_RETENTION_DAYS ?? 180,
+    batchSize: env.AI_REQUEST_PURGE_BATCH_SIZE ?? 1000,
+  });
+  const profileService = wrapTenantService(new ProfileService(authRepo), tenantDb);
+  const habitRepo = habitRepository || new HabitRepository(tenantDb);
+  const habitService = wrapTenantService(new HabitService(habitRepo, authRepo), tenantDb);
+  const goalRepo = goalRepository || new GoalRepository(tenantDb);
+  const goalService = wrapTenantService(new GoalService(goalRepo, authRepo), tenantDb);
+  const milestoneService = wrapTenantService(new MilestoneService(goalRepo, authRepo), tenantDb);
+  const taskService = wrapTenantService(new TaskService(goalRepo, authRepo), tenantDb);
+  const journalRepo = journalRepository || new JournalRepository(tenantDb);
+  const journalService = wrapTenantService(new JournalService(journalRepo, authRepo), tenantDb);
+  const todayService = wrapTenantService(
+    new TodayService(habitRepo, goalRepo, journalRepo, authRepo),
+    tenantDb,
+  );
   app.locals.authService = authService; // used by authenticate middleware
+  app.locals.retentionService = retentionService; // used by the server cleanup timer
 
   const limiters = createRateLimiters();
   const allowedOrigins = new Set(corsOrigins || env.CORS_ORIGINS || []);
@@ -201,6 +225,8 @@ export function createApp({
       goalService,
       milestoneService,
       taskService,
+      journalService,
+      todayService,
       limiters,
     }),
   );

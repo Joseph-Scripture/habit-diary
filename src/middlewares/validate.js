@@ -409,6 +409,20 @@ export const deleteCheckInRules = [
   dateOnlyParam("day"),
 ];
 
+// ── Habit progress and calendar ─────────────────────────────────────────────
+
+const optionalMonthQuery = () =>
+  query("month")
+    .optional({ values: "falsy" })
+    .isString().withMessage("month must be a string.").bail()
+    .matches(/^\d{4}-\d{2}$/).withMessage("month must be in YYYY-MM format.").bail()
+    .custom((value) => isValidDateOnly(`${value}-01`))
+    .withMessage("month must be a valid calendar month in YYYY-MM format.");
+
+export const getHabitProgressRules = [habitIdParam(), optionalMonthQuery()];
+
+export const getHabitCalendarRules = [habitIdParam(), optionalMonthQuery()];
+
 // ── Goals, milestones and tasks ────────────────────────────────────────────
 
 const goalIdParam = () => positiveIntParam("goalId", "Goal id must be a positive integer.");
@@ -587,3 +601,36 @@ export const updateTaskRules = [
 ];
 
 export const deleteTaskRules = [resourceIdParam("Task")];
+
+// ── Journal ────────────────────────────────────────────────────────────────
+
+export const listJournalRules = [
+  query("month")
+    .optional({ values: "falsy" })
+    .isString().withMessage("month must be a string.").bail()
+    .matches(/^\d{4}-\d{2}$/).withMessage("month must be in YYYY-MM format.").bail()
+    .custom((value) => isValidDateOnly(`${value}-01`))
+    .withMessage("month must be a valid calendar month in YYYY-MM format."),
+];
+
+const journalBodyRule = () =>
+  body("body")
+    .exists().withMessage("Body is required.").bail()
+    .isString().withMessage("Body must be a string.").bail()
+    .isLength({ max: 20000 }).withMessage("Body must be at most 20000 characters.");
+
+const journalDayParam = () => dateOnlyParam("day");
+
+export const getJournalDayRules = [journalDayParam()];
+
+export const saveJournalRules = [
+  optionalDateOnlyBody("day"),
+  journalBodyRule(),
+];
+
+export const saveJournalForDayRules = [
+  journalDayParam(),
+  journalBodyRule(),
+];
+
+export const deleteJournalDayRules = [journalDayParam()];

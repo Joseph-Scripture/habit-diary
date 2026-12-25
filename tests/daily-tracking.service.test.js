@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HabitService } from "../src/services/habit.service.js";
+import { TodayService } from "../src/services/today.service.js";
 import { mapPrismaError } from "../src/lib/prisma-errors.js";
 import { FakeAuthRepo } from "./helpers/fake-auth-repo.js";
 import { FakeHabitRepo } from "./helpers/fake-habit-repo.js";
+import { FakeJournalRepo } from "./helpers/fake-journal-repo.js";
 import { appDay } from "../src/lib/diary-day.js";
 import { addDays, lastDayOfMonth, monthStartOf } from "../src/lib/date-only.js";
 
@@ -17,10 +19,14 @@ async function setup({ instant = new Date("2026-12-21T12:00:00.000Z"), timezone 
   const habitRepo = new FakeHabitRepo();
   let now = instant;
   const service = new HabitService(habitRepo, authRepo, { now: () => now });
+  const journalRepo = new FakeJournalRepo();
+  const todayService = new TodayService(habitRepo, habitRepo, journalRepo, authRepo, { now: () => now });
   return {
     authRepo,
     habitRepo,
+    journalRepo,
     service,
+    todayService,
     alice,
     bob,
     get now() { return now; },
@@ -360,7 +366,7 @@ test("skip budget: exhausted skips return 409 with remaining count, done frees b
 });
 
 test("archived habits/goals reject new check-ins but keep existing ones editable; paused days allow optional check-ins", async () => {
-  const { service, habitRepo, alice } = await setup();
+  const { service, todayService, habitRepo, alice } = await setup();
   const today = appDay(new Date("2026-12-21T12:00:00.000Z"), "Africa/Douala");
   const habit = await service.createHabit(alice.id, {
     title: "Walk",
@@ -378,7 +384,7 @@ test("archived habits/goals reject new check-ins but keep existing ones editable
   const edited = await service.upsertCheckIn(alice.id, habit.id, { day: "2026-12-05", status: "skipped" });
   assert.equal(edited.status, "skipped");
   // Archiving also hides an existing check-in today from Today (and habit is not listed).
-  const todayAfterArchive = await service.getToday(alice.id);
+  const todayAfterArchive = await todayService.getToday(alice.id);
   assert.equal(todayAfterArchive.habits.some((h) => h.id === habit.id), false);
 
   await service.updateHabit(alice.id, habit.id, { archived: false });
@@ -393,7 +399,7 @@ test("archived habits/goals reject new check-ins but keep existing ones editable
     service.upsertCheckIn(alice.id, under.id, { day: "2026-12-06", status: "done" }),
     isCode(409, "goal_archived"),
   );
-  assert.equal((await service.getToday(alice.id)).habits.some((h) => h.id === under.id), false);
+  assert.equal((await todayService.getToday(alice.id)).habits.some((h) => h.id === under.id), false);
 
   // Paused days are absent from Today but optional check-ins are accepted.
   const paused = await service.createHabit(alice.id, {
@@ -401,14 +407,14 @@ test("archived habits/goals reject new check-ins but keep existing ones editable
     schedule: { effectiveFrom: today, paused: true },
     months: MONTHS,
   });
-  const today1 = await service.getToday(alice.id);
+  const today1 = await todayService.getToday(alice.id);
   assert.equal(today1.habits.some((h) => h.id === paused.id), false);
   const optional = await service.upsertCheckIn(alice.id, paused.id, { status: "done" });
   assert.equal(optional.day, today);
 });
 
 test("Today returns diary day, expected habits, today's check-in and skip budget", async () => {
-  const { service, alice, bob, setNow } = await setup();
+  const { service, todayService, alice, bob, setNow } = await setup();
   const today = appDay(new Date("2026-12-21T12:00:00.000Z"), "Africa/Douala");
   const habit = await service.createHabit(alice.id, {
     title: "Run",
@@ -416,7 +422,7 @@ test("Today returns diary day, expected habits, today's check-in and skip budget
     months: MONTHS,
   });
 
-  const before = await service.getToday(alice.id);
+  const before = await todayService.getToday(alice.id);
   assert.equal(before.diaryDay, today);
   assert.equal(before.timezone, "Africa/Douala");
   assert.equal(before.habits.length, 1);
@@ -431,22 +437,22 @@ test("Today returns diary day, expected habits, today's check-in and skip budget
   assert.equal(card.months, undefined);
 
   await service.upsertCheckIn(alice.id, habit.id, { status: "done", amount: 5 });
-  const after = await service.getToday(alice.id);
+  const after = await todayService.getToday(alice.id);
   assert.equal(after.habits[0].todayCheckIn.status, "done");
   assert.equal(after.habits[0].todayCheckIn.amount, 5);
   assert.equal(after.habits[0].todayCheckIn.day, today);
 
   // Another user's Today is empty.
-  assert.deepEqual((await service.getToday(bob.id)).habits, []);
+  assert.deepEqual((await todayService.getToday(bob.id)).habits, []);
 
   // Diary day rolls over at 03:00 local time (Africa/Douala = UTC+1).
   // 02:59 local on Dec 22 (01:59 UTC) is still Dec 21's diary day.
   setNow(new Date("2026-12-22T01:59:00.000Z"));
-  const preRollover = await service.getToday(alice.id);
+  const preRollover = await todayService.getToday(alice.id);
   assert.equal(preRollover.diaryDay, "2026-12-21");
   // 03:00 local on Dec 22 (02:00 UTC) starts Dec 22.
   setNow(new Date("2026-12-22T02:00:00.000Z"));
-  const postRollover = await service.getToday(alice.id);
+  const postRollover = await todayService.getToday(alice.id);
   assert.equal(postRollover.diaryDay, "2026-12-22");
   assert.equal(postRollover.habits[0].todayCheckIn, null);
 });
