@@ -5,6 +5,8 @@ import { createApp } from "../src/app.js";
 import { FakeAuthRepo, createFakeMailer, testEnv, stubDb } from "./helpers/fake-auth-repo.js";
 import { FakeHabitRepo } from "./helpers/fake-habit-repo.js";
 import { FakeJournalRepo } from "./helpers/fake-journal-repo.js";
+import { FakeAiRequestRepo } from "./helpers/fake-ai-request-repo.js";
+import { createFakeAiProvider, suggestionsResponse } from "./helpers/fake-ai-provider.js";
 import { appDay } from "../src/lib/diary-day.js";
 import { addDays, addMonths, monthStartOf } from "../src/lib/date-only.js";
 
@@ -14,6 +16,7 @@ async function start(overrides = {}) {
   const repo = overrides.repo || new FakeAuthRepo();
   const habitRepo = overrides.habitRepo || new FakeHabitRepo();
   const journalRepo = overrides.journalRepo || new FakeJournalRepo();
+  const aiRequestRepo = overrides.aiRequestRepo || new FakeAiRequestRepo();
   const mailer = overrides.mailer || createFakeMailer();
   const env = { ...testEnv, ...(overrides.env || {}) };
   const app = createApp({
@@ -25,6 +28,9 @@ async function start(overrides = {}) {
     habitRepository: habitRepo,
     goalRepository: overrides.goalRepository || habitRepo,
     journalRepository: journalRepo,
+    aiRequestRepository: aiRequestRepo,
+    aiProvider: overrides.aiProvider,
+    aiService: overrides.aiService,
   });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -35,6 +41,7 @@ async function start(overrides = {}) {
     repo,
     habitRepo,
     journalRepo,
+    aiRequestRepo,
     mailer,
     env,
     close: () => new Promise((resolve) => server.close(resolve)),
@@ -804,6 +811,7 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "Goals",
     "Milestones",
     "Tasks",
+    "AI",
   ]);
 
   const expected = {
@@ -856,6 +864,7 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "get /v1/tasks/{id}": "Get a task",
     "patch /v1/tasks/{id}": "Update, complete, uncomplete or re-link a task",
     "delete /v1/tasks/{id}": "Delete a task",
+    "post /v1/ai/suggestions": "Request AI planning suggestions (proposals only)",
   };
 
   const documented = {};
@@ -920,6 +929,7 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     ["/v1/tasks/{id}", "get"],
     ["/v1/tasks/{id}", "patch"],
     ["/v1/tasks/{id}", "delete"],
+    ["/v1/ai/suggestions", "post"],
   ]) {
     assert.deepEqual(spec.paths[path][method].security, [{ sessionCookie: [] }], `${method} ${path}`);
   }
@@ -959,6 +969,11 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "HabitProgressCounts",
     "HabitCalendarResponse",
     "HabitCalendarDay",
+    "AiSuggestionRequest",
+    "AiSuggestionsResponse",
+    "AiMilestoneSuggestion",
+    "AiTaskSuggestion",
+    "AiHabitSuggestion",
   ]) {
     assert.ok(spec.components.schemas[name], `missing schema ${name}`);
   }
@@ -2162,4 +2177,235 @@ test("journal API: daily entries, month browse, validation, ownership and Today 
     }],
     upcoming: [],
   });
+});
+
+test("AI suggestions API: proposals only, validation, ownership, limits and kill switch", async (t) => {
+  const provider = createFakeAiProvider((request) => {
+    if (request.kind === "plan_goal") {
+      return suggestionsResponse({
+        milestones: [
+          { title: "Half marathon", description: "Build up to 21 km" },
+          { title: "   " },
+        ],
+        habits: [
+          { title: "Morning run", unit: "km", targetAmount: 5, timesPerWeek: 3 },
+          { title: "Broken", unit: "km", targetAmount: null, timesPerWeek: 3 },
+        ],
+        extra: "ignored",
+      }, { model: "test-model", inputTokens: 100, outputTokens: 50 });
+    }
+    if (request.kind === "break_down_milestone") {
+      return suggestionsResponse({
+        tasks: [{ title: "Book a gait analysis" }],
+        habits: [],
+      }, { model: "test-model", inputTokens: 90, outputTokens: 30 });
+    }
+    return suggestionsResponse({
+      habits: [{ title: "Evening stretch", unit: "min", targetAmount: 10, timesPerWeek: 5 }],
+    }, { model: "test-model", inputTokens: 80, outputTokens: 20 });
+  });
+
+  const app = await start({
+    aiProvider: provider,
+    env: {
+      AI_ENABLED: true,
+      AI_MODEL: "test-model",
+      AI_USER_LIMIT_PER_MINUTE: 3,
+      AI_USER_LIMIT_PER_DAY: 20,
+    },
+  });
+  t.after(() => app.close());
+
+  // Authentication is required.
+  const unauth = await request(app.base, "/v1/ai/suggestions", {
+    body: { kind: "plan_goal", goalId: 1 },
+  });
+  assert.equal(unauth.res.status, 401);
+
+  await request(app.base, "/v1/auth/register", { body: { email: "alice@example.com", password: PASSWORD } });
+  await request(app.base, "/v1/auth/register", { body: { email: "bob@example.com", password: PASSWORD } });
+  const aliceCookie = await loginAs(app.base, "alice@example.com");
+  const bobCookie = await loginAs(app.base, "bob@example.com");
+  const headers = { origin: ORIGIN };
+  const today = appDay(new Date(), "Africa/Douala");
+  const year = Number(today.slice(0, 4));
+
+  const goalRes = await request(app.base, "/v1/goals", {
+    cookie: aliceCookie,
+    headers,
+    body: { title: "Run a half marathon", description: "Build up slowly", year },
+  });
+  assert.equal(goalRes.res.status, 201);
+  const goal = goalRes.data.goal;
+  const milestoneRes = await request(app.base, `/v1/goals/${goal.id}/milestones`, {
+    cookie: aliceCookie,
+    headers,
+    body: { title: "Run 10 km", description: "By spring", dueDate: `${year}-06-30` },
+  });
+  assert.equal(milestoneRes.res.status, 201);
+  const milestone = milestoneRes.data.milestone;
+
+  const bobGoalRes = await request(app.base, "/v1/goals", {
+    cookie: bobCookie,
+    headers,
+    body: { title: "Bob's private goal", description: "Bob's secret plan", year },
+  });
+  assert.equal(bobGoalRes.res.status, 201);
+  const bobGoal = bobGoalRes.data.goal;
+  const bobMilestoneRes = await request(app.base, `/v1/goals/${bobGoal.id}/milestones`, {
+    cookie: bobCookie,
+    headers,
+    body: { title: "Bob's milestone" },
+  });
+  const bobMilestone = bobMilestoneRes.data.milestone;
+
+  // Journal content exists but must never be transmitted to the provider.
+  const journalRes = await request(app.base, "/v1/journal", {
+    method: "PUT",
+    cookie: aliceCookie,
+    headers,
+    body: { body: "SECRET JOURNAL ENTRY about alice" },
+  });
+  assert.equal(journalRes.res.status, 200);
+
+  // Validation and CSRF.
+  for (const [body, field] of [
+    [{ goalId: goal.id }, "kind"],
+    [{ kind: "bogus", goalId: goal.id }, "kind"],
+    [{ kind: "plan_goal" }, "goalId"],
+    [{ kind: "plan_goal", goalId: 0 }, "goalId"],
+    [{ kind: "break_down_milestone", goalId: goal.id }, "milestoneId"],
+    [{ kind: "break_down_milestone", goalId: goal.id, milestoneId: "x" }, "milestoneId"],
+  ]) {
+    const res = await request(app.base, "/v1/ai/suggestions", { cookie: aliceCookie, headers, body });
+    assert.equal(res.res.status, 422, JSON.stringify(body));
+    assert.equal(res.data.error.code, "validation_error");
+    assert.ok(res.data.error.details.fieldErrors[field], `${field} for ${JSON.stringify(body)}`);
+  }
+  assert.equal(provider.calls.length, 0);
+
+  const csrf = await request(app.base, "/v1/ai/suggestions", {
+    cookie: aliceCookie,
+    headers: { origin: "https://evil.example" },
+    body: { kind: "plan_goal", goalId: goal.id },
+  });
+  assert.equal(csrf.res.status, 403);
+  assert.equal(csrf.data.error.code, "csrf_failed");
+
+  // Ownership: another account's goal or milestone looks missing.
+  for (const body of [
+    { kind: "plan_goal", goalId: bobGoal.id },
+    { kind: "suggest_habits", goalId: bobGoal.id },
+    { kind: "break_down_milestone", goalId: goal.id, milestoneId: bobMilestone.id },
+    { kind: "break_down_milestone", goalId: bobGoal.id, milestoneId: bobMilestone.id },
+  ]) {
+    const res = await request(app.base, "/v1/ai/suggestions", { cookie: aliceCookie, headers, body });
+    assert.equal(res.res.status, 404, JSON.stringify(body));
+    assert.equal(res.data.error.code, "not_found");
+  }
+  assert.equal(provider.calls.length, 0);
+
+  // plan_goal returns sanitized proposals only.
+  const planRes = await request(app.base, "/v1/ai/suggestions", {
+    cookie: aliceCookie,
+    headers,
+    body: { kind: "plan_goal", goalId: goal.id },
+  });
+  assert.equal(planRes.res.status, 200);
+  assert.deepEqual(planRes.data, {
+    kind: "plan_goal",
+    suggestions: {
+      milestones: [{ title: "Half marathon", description: "Build up to 21 km" }],
+      habits: [{ title: "Morning run", unit: "km", targetAmount: 5, timesPerWeek: 3 }],
+    },
+  });
+  // Nothing was created by the proposal.
+  assert.equal(app.habitRepo.goals.size, 2); // alice's and bob's goals
+  assert.equal(app.habitRepo.milestones.size, 2);
+  assert.equal(app.habitRepo.habits.size, 0);
+  assert.equal(app.habitRepo.tasks.size, 0);
+
+  // The prompt carried only the minimal goal context: no email, name or journal text.
+  assert.equal(provider.calls.length, 1);
+  const planCall = provider.calls[0];
+  assert.match(planCall.user, /"title":"Run a half marathon"/);
+  assert.match(planCall.user, /"description":"Build up slowly"/);
+  assert.match(planCall.system, /untrusted/i);
+  assert.doesNotMatch(planCall.user, /alice@example\.com|bob@example\.com|SECRET JOURNAL ENTRY|Bob's/i);
+
+  // break_down_milestone sends the milestone fields and returns tasks/habits.
+  const breakdownRes = await request(app.base, "/v1/ai/suggestions", {
+    cookie: aliceCookie,
+    headers,
+    body: { kind: "break_down_milestone", goalId: goal.id, milestoneId: milestone.id },
+  });
+  assert.equal(breakdownRes.res.status, 200);
+  assert.deepEqual(breakdownRes.data, {
+    kind: "break_down_milestone",
+    suggestions: {
+      tasks: [{ title: "Book a gait analysis" }],
+      habits: [],
+    },
+  });
+  assert.equal(provider.calls.length, 2);
+  const breakdownCall = provider.calls[1];
+  assert.match(breakdownCall.user, /"title":"Run 10 km"/);
+  assert.match(breakdownCall.user, /"description":"By spring"/);
+  assert.match(breakdownCall.user, new RegExp(`"dueDate":"${year}-06-30"`));
+  assert.doesNotMatch(breakdownCall.user, /alice@example\.com/);
+
+  // suggest_habits is the third call this minute.
+  const habitsRes = await request(app.base, "/v1/ai/suggestions", {
+    cookie: aliceCookie,
+    headers,
+    body: { kind: "suggest_habits", goalId: goal.id },
+  });
+  assert.equal(habitsRes.res.status, 200);
+  assert.deepEqual(habitsRes.data, {
+    kind: "suggest_habits",
+    suggestions: {
+      habits: [{ title: "Evening stretch", unit: "min", targetAmount: 10, timesPerWeek: 5 }],
+    },
+  });
+
+  // Every provider call is logged with usage; cost is 0 on the free price table.
+  assert.equal(app.aiRequestRepo.rows.size, 3);
+  const rows = [...app.aiRequestRepo.rows.values()];
+  assert.deepEqual(rows.map((r) => r.kind), ["plan_goal", "break_down_milestone", "suggest_habits"]);
+  assert.deepEqual(rows.map((r) => r.model), ["test-model", "test-model", "test-model"]);
+  assert.deepEqual(rows.map((r) => [r.inputTokens, r.outputTokens, r.costUsd]), [
+    [100, 50, 0],
+    [90, 30, 0],
+    [80, 20, 0],
+  ]);
+
+  // Fourth request within the minute hits the per-user limit.
+  const limited = await request(app.base, "/v1/ai/suggestions", {
+    cookie: aliceCookie,
+    headers,
+    body: { kind: "plan_goal", goalId: goal.id },
+  });
+  assert.equal(limited.res.status, 429);
+  assert.equal(limited.data.error.code, "ai_rate_limited");
+  assert.equal(limited.data.error.details.window, "minute");
+  assert.equal(limited.res.headers.get("retry-after"), "60");
+  assert.equal(provider.calls.length, 3);
+
+  // Kill switch: disabled by default, returns 503 and leaves non-AI features working.
+  const disabledProvider = createFakeAiProvider(() => suggestionsResponse({ habits: [] }));
+  const disabled = await start({ aiProvider: disabledProvider });
+  t.after(() => disabled.close());
+  await request(disabled.base, "/v1/auth/register", { body: { email: "carol@example.com", password: PASSWORD } });
+  const carolCookie = await loginAs(disabled.base, "carol@example.com");
+  const disabledRes = await request(disabled.base, "/v1/ai/suggestions", {
+    cookie: carolCookie,
+    headers,
+    body: { kind: "plan_goal", goalId: 1 },
+  });
+  assert.equal(disabledRes.res.status, 503);
+  assert.equal(disabledRes.data.error.code, "ai_disabled");
+  assert.equal(disabledProvider.calls.length, 0);
+  assert.equal(disabled.aiRequestRepo.rows.size, 0);
+  const nonAi = await request(disabled.base, "/v1/goals", { method: "GET", cookie: carolCookie });
+  assert.equal(nonAi.res.status, 200);
 });

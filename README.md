@@ -24,8 +24,9 @@ derived habit progress/streaks and a month calendar, the Today view (expected
 habits, due/overdue open tasks, today's journal entry and milestone/habit
 progress highlights), daily journal entries (one per diary day with month
 browse), retention cleanup for expired auth rows and AI request metadata, and
-the health check are implemented. The `/v1` route group is mounted and ready
-for AI routes.
+the health check are implemented, together with the optional AI planning
+assistant (proposal-only suggestions from a configurable OpenAI-compatible
+provider, per-user limits, global spend guard and call metadata logging).
 
 ## Stack
 
@@ -83,7 +84,7 @@ the standard error envelope if PostgreSQL is unreachable.
 | `npm run dev` | Start the API with `node --watch` |
 | `npm start` | Start the API |
 | `npm test` | Run unit + HTTP tests (`node --test tests/*.test.js`); needs no database or SMTP |
-| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 119 invariant and RLS checks |
+| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 120 invariant and RLS checks |
 | `npm run db:generate` | `prisma generate` |
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:deploy` | `prisma migrate deploy` |
@@ -114,6 +115,20 @@ issues (values are never printed). `.env` is git-ignored.
 | `CLEANUP_INTERVAL_SECONDS` | `86400` (24 hours) | How often the server purges expired auth rows and old AI request metadata, min 60 |
 | `AI_REQUEST_RETENTION_DAYS` | `180` | Retention window for `ai_requests` metadata; rows older than this many days are purged, min 35 |
 | `AI_REQUEST_PURGE_BATCH_SIZE` | `1000` | Maximum `ai_requests` rows selected/deleted per batch (1–10000) |
+| `AI_ENABLED` | `false` | Kill switch for the AI routes (`/v1/ai/*` return `503 ai_disabled` while false) |
+| `AI_PROVIDER` | `groq` | `groq`, `openai-compatible` or `ollama` (selects the default base URL; `ollama` needs no key) |
+| `AI_BASE_URL` | `https://api.groq.com/openai/v1` | OpenAI-compatible endpoint base URL; requests go to `{base}/chat/completions` |
+| `AI_API_KEY` | unset | Provider key; sent as `Authorization: Bearer …` and required when enabled (except `ollama`). Never logged |
+| `AI_MODEL` | `openai/gpt-oss-20b` | Model name sent to the provider and stored in `ai_requests.model` |
+| `AI_TIMEOUT_MS` | `30000` | Whole-call timeout (1000–120000), including the single retry |
+| `AI_USER_LIMIT_PER_MINUTE` | `5` | Per-user requests per rolling 60 s counted from `ai_requests`; over-limit → `429 ai_rate_limited` with `Retry-After` |
+| `AI_USER_LIMIT_PER_DAY` | `20` | Per-user requests per rolling 24 h; over-limit → `429 ai_rate_limited` with `Retry-After` |
+| `AI_DAILY_BUDGET_USD` | `1` | Global daily spend hard cap (UTC day) from `ai_requests.cost_usd`; at the cap calls return `503 ai_unavailable` |
+| `AI_MONTHLY_BUDGET_USD` | `10` | Global monthly spend hard cap (UTC month) |
+| `AI_PRICE_INPUT_PER_MILLION` | `0` | USD per million input tokens used to compute `cost_usd` (free tiers are 0; set real prices on a paid tier) |
+| `AI_PRICE_OUTPUT_PER_MILLION` | `0` | USD per million output tokens |
+| `AI_MAX_INPUT_CHARS` | `4000` | Prompt truncation limit for the serialized context sent to the provider |
+| `AI_MAX_OUTPUT_TOKENS` | `1024` | Maximum tokens requested from the provider per call |
 | `SMTP_HOST` | unset | SMTP server; if unset in development the app uses an Ethereal test inbox. Required in production |
 | `SMTP_PORT` | `587` | SMTP port (465 implies implicit TLS) |
 | `SMTP_USER` / `SMTP_PASS` | unset | SMTP credentials; `SMTP_PASS` is required if `SMTP_USER` is set |
@@ -131,6 +146,7 @@ src/
 │   ├── env.js                  # fail-fast environment validation
 │   └── logger.js               # structured JSON logger + redaction
 ├── controllers/                # HTTP adapters: read request, call service, send reply
+│   ├── ai.controller.js
 │   ├── auth.controller.js
 │   ├── goal.controller.js
 │   ├── habit.controller.js
@@ -146,6 +162,9 @@ src/
 ├── docs/
 │   └── swagger.js              # OpenAPI components + Swagger UI mounting (/docs, /docs.json)
 ├── lib/
+│   ├── ai/
+│   │   ├── provider.js         # OpenAI-compatible adapter: structured output, timeout, one retry
+│   │   └── schemas.js          # per-kind prompts, JSON schemas and output sanitizers
 │   ├── app-error.js            # typed operational errors
 │   ├── crypto.js               # random token + SHA-256 hashing
 │   ├── date-only.js            # YYYY-MM-DD validation/conversion + month arithmetic
@@ -165,7 +184,7 @@ src/
 │   ├── require-same-origin.js  # CSRF origin check on unsafe methods
 │   └── validate.js             # express-validator chains + 422 formatter
 ├── repositories/               # all Prisma queries
-│   ├── ai-request.repository.js # bounded retention purge of AI request metadata
+│   ├── ai-request.repository.js # AI call logging, quota windows, spend sum + retention purge
 │   ├── auth.repository.js
 │   ├── goal.repository.js      # goals, milestones, tasks and Today queries
 │   ├── habit.repository.js     # habits, schedules, check-ins, monthly plans, Today
@@ -173,6 +192,7 @@ src/
 │   └── health.repository.js
 ├── routes/
 │   ├── v1/index.js
+│   ├── v1/ai.routes.js          # AI planning suggestions (/v1/ai)
 │   ├── v1/auth.routes.js
 │   ├── v1/checkIns.routes.js   # check-ins by habit and day (/v1/check-ins)
 │   ├── v1/goals.routes.js      # goals, milestones and tasks under a goal (/v1/goals)
@@ -183,6 +203,7 @@ src/
 │   ├── v1/tasks.routes.js      # task read/update/delete (/v1/tasks)
 │   └── v1/today.routes.js      # daily view (/v1/today)
 └── services/                   # business rules and orchestration
+    ├── ai.service.js            # AI orchestration: limits, budget guard, logging, sanitization
     ├── auth.service.js
     ├── goal.service.js
     ├── habit.service.js
@@ -200,10 +221,13 @@ scripts/
 └── test-schema.sh              # DB invariant + restricted-role RLS suite (requires local PostgreSQL)
 
 tests/
-├── helpers/fake-ai-request-repo.js # in-memory ai_requests for retention tests
+├── helpers/fake-ai-request-repo.js # in-memory ai_requests (logging, windows, spend, retention)
+├── helpers/fake-ai-provider.js # scripted AI provider double for service/HTTP tests
 ├── helpers/fake-auth-repo.js   # in-memory repository, fake mailer, stub DB
 ├── helpers/fake-habit-repo.js  # in-memory goals/milestones/tasks/habits/schedules/check-ins/plans
 ├── helpers/fake-journal-repo.js # in-memory journal entries
+├── ai.provider.test.js        # adapter request shape, retry, timeout and error mapping
+├── ai.service.test.js         # proposals, sanitization, limits, budget, logging, ownership
 ├── auth.repository.test.js     # repository query/method tests
 ├── auth.service.test.js        # auth service tests
 ├── daily-tracking.service.test.js # schedule versions, check-ins, skip budget, Today
@@ -691,6 +715,85 @@ the last page. `limit` defaults to 20 and must be 1–100; invalid `limit` or
 `cursor` returning `422 validation_error` with `fieldErrors.limit` /
 `fieldErrors.cursor`. Lists are stable for a fixed ordering and dataset.
 
+## AI planning API (`/v1/ai`)
+
+The AI assistant is optional and **off by default** (`AI_ENABLED=false`). It
+returns structured planning suggestions as **proposals only**: nothing is
+written to goals, milestones, tasks, habits or any other table until the client
+submits accepted items through the normal domain endpoints. Non-AI features
+never depend on the provider.
+
+Enable it with `AI_ENABLED=true` and `AI_API_KEY=…`. The defaults target
+Groq's free tier (`https://api.groq.com/openai/v1`, model
+`openai/gpt-oss-20b`); create a key at https://console.groq.com/keys. Any
+OpenAI-compatible chat-completions endpoint works, including a local Ollama
+server (`AI_PROVIDER=ollama`, `AI_BASE_URL=http://localhost:11434/v1`, no key).
+The adapter sends `response_format: { type: "json_schema", strict: true }` with
+low temperature and the per-kind schema.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/ai/suggestions` | Requires a session cookie. Body `{ "kind", "goalId", "milestoneId"? }`; returns `{ "kind", "suggestions" }` proposals. Nothing is persisted. |
+
+Supported kinds and proposal shapes:
+
+| `kind` | Context sent (minimal) | `suggestions` groups | Extra body fields |
+| --- | --- | --- | --- |
+| `plan_goal` | goal title, description, year, user locale | `milestones: [{ title, description }]`, `habits: [{ title, unit, targetAmount, timesPerWeek }]` | — |
+| `break_down_milestone` | goal title, description, year + milestone title, description, dueDate, locale | `tasks: [{ title }]`, `habits: [...]` | `milestoneId` (required, must belong to `goalId`) |
+| `suggest_habits` | goal title, description, year, user locale | `habits: [...]` | — |
+
+Habit proposals: `unit` and `targetAmount` are both `null` for a yes/no habit,
+or both set (unit ≤ 40 chars, positive amount with at most 2 decimals,
+≤ 9,999,999,999.99); `timesPerWeek` is 1–7. Up to 6 milestones/habits and 8
+tasks per response; titles are trimmed and capped at 200 chars, descriptions at
+2,000 chars; unknown fields and invalid items are dropped. To accept a
+proposal, call the normal endpoints: `POST /v1/goals/:goalId/milestones`,
+`POST /v1/goals/:goalId/tasks`, `POST /v1/habits` (habits also require a
+`months` plan).
+
+Rules and failure handling:
+
+- **Proposals only (FR-AI-01).** The service never writes domain records; a
+  `404 not_found` hides another account's goal or milestone.
+- **Logging and cost accounting (FR-AI-02).** Every provider call inserts one
+  `ai_requests` row (`user_id`, `kind`, `model`, tokens, `cost_usd`,
+  `created_at`); failed calls log null usage/cost. Rows never contain prompt
+  text, journal content or direct identifiers. `cost_usd` is computed to 6
+  decimals from `AI_PRICE_INPUT_PER_MILLION` / `AI_PRICE_OUTPUT_PER_MILLION`
+  (both `0` on the free tier).
+- **Per-user limits (FR-AI-03).** Counted from `ai_requests`: default 5 per
+  rolling minute and 20 per rolling 24 hours, configurable with
+  `AI_USER_LIMIT_PER_MINUTE` / `AI_USER_LIMIT_PER_DAY`. Over-limit →
+  `429 ai_rate_limited` with `Retry-After` and `details.window`
+  (`"minute"`/`"day"`).
+- **One in-flight request per user (BR-A7).** A concurrent request returns
+  `409 ai_request_in_progress`.
+- **Global cost guard (FR-AI-04).** Daily and monthly spend (UTC windows) is
+  summed across tenants before each call via the `ai_spend_since` SECURITY
+  DEFINER function. At 50 % / 80 % / 100 % a warning with counts/amounts only
+  is logged once per period; at the hard cap calls return
+  `503 ai_unavailable` without calling the provider.
+- **Privacy (FR-AI-05).** Only the fields in the table above are sent. Email,
+  name, user ids, journal bodies and check-in details are never transmitted
+  (there is no journal opt-in; nothing private leaves the server). User text is
+  wrapped in a `<user_context>` block marked as untrusted data; the system
+  prompt fixes the task and schema. Prefer a zero-retention/no-training setting
+  at the provider (e.g. enable Zero Data Retention in Groq's Data Controls).
+- **Failure handling (FR-AI-06, §7.2).** `AI_TIMEOUT_MS` (default 30 s) bounds
+  the whole call including at most one retry on 429/5xx/network with jittered
+  backoff. Provider errors → `503 ai_provider_unavailable`; unparseable or
+  schema-invalid output → `502 ai_invalid_output`; both after logging the call.
+- **Untrusted output (FR-AI-07).** Output is validated, length-capped and
+  treated as text; model output cannot pick internal ids or trigger writes.
+- **Kill switch.** `AI_ENABLED=false` makes every AI route answer
+  `503 ai_disabled` before any domain read or provider call.
+
+Error codes: `ai_disabled`, `ai_unavailable`, `ai_provider_unavailable`
+(503); `ai_invalid_output` (502); `ai_rate_limited` (429 + `Retry-After`);
+`ai_request_in_progress` (409); `not_found` (404); `validation_error` (422);
+`unauthenticated` (401); `csrf_failed` (403).
+
 ## Maintenance
 
 Expired sessions and password resets (and used reset tokens) plus AI request
@@ -711,6 +814,10 @@ restricted runtime connection (`DATABASE_URL_POOLED`) and privileged
   returns/logs counts only (`sessions`, `passwordResets`, `aiRequests`), never
   row contents or prompts. Failures are logged as structured errors (and the
   cleanup script exits nonzero) without stopping the server timer.
+- **Global AI spend guard.** `AiRequestRepository.sumCostSince(since)` calls
+  the `ai_spend_since(timestamptz)` SECURITY DEFINER function from migration
+  `6_ai_spend_function`, which returns one aggregate across tenants for the
+  pre-call daily/monthly budget check (no rows or identifiers are exposed).
 - The server also logs and shuts down cleanly on `SIGINT`/`SIGTERM` (with a 10 s
   forced-exit fallback) and on unhandled rejections/exceptions.
 
@@ -749,6 +856,7 @@ Rules enforced by the database (see the migration for exact definitions):
 | `updated_at` maintained even for raw SQL updates | `touch_updated_at` triggers |
 | Global retention scan of AI request metadata by `created_at` | `ai_requests_created_at_idx` (migration `4_ai_requests_created_at_index`) |
 | Tenant isolation for every user-owned table (`USING` and `WITH CHECK`) | RLS policies in migration `5_row_level_security` |
+| Cross-tenant AI spend total for the budget guard (aggregate only) | `ai_spend_since(timestamptz)` SECURITY DEFINER function (migration `6_ai_spend_function`) |
 
 ### Row-level security (migration `5_row_level_security`)
 
@@ -821,6 +929,12 @@ in the past, AI caps/retention, and validation of user input lengths.
   lifetime totals, schedule versions per day, ownership and validation),
   retention cleanup (expired auth rows, bounded `ai_requests` batches, cutoff
   boundary, configurable retention window and idempotent reruns),
+  AI planning assistant (proposal-only groups with length/item caps and unknown
+  fields stripped, per-user minute/day windows with `Retry-After`, one in-flight
+  guard, global budget alerts/hard cap, null-usage logging on failures and cost
+  math, 404 ownership, `502 ai_invalid_output`, kill switch, prompt contents
+  excluding emails/names/journal text, plus provider adapter request shape,
+  single retry, timeout and error mapping against a fake fetch),
   goals/milestones/tasks (year default and
   validation, archive lifecycle and archived filter, counts/progress, hidden
   default goal exclusion, milestone positions/atomic reorder/completion toggles,
@@ -836,15 +950,17 @@ in the past, AI caps/retention, and validation of user input lengths.
 - `npm run test:schema` (or `bash scripts/test-schema.sh`) creates a throwaway
   database and a temporary restricted `NOBYPASSRLS` role on the local PostgreSQL
   socket, runs `prisma migrate deploy`, applies `scripts/setup-rls-role.sql`,
-  asserts `prisma migrate diff` reports no drift, then executes 119 database
+  asserts `prisma migrate diff` reports no drift, then executes 120 database
   checks: the original schema invariants (including migrations
   `1_email_auth`, `2_drop_email_verification`,
-  `3_habit_months_and_milestone_description` and
-  `4_ai_requests_created_at_index`) plus restricted-role RLS checks (no-context
-  reads return zero rows, cross-tenant select/update/delete/insert/reparent
-  denied, own CRUD succeeds, account deletion cascades, pre-auth functions work
-  without context, global auth/AI retention purges still work in batches, and
-  `_prisma_migrations` is inaccessible). Requires `psql`, `createdb`, `dropdb`.
+  `3_habit_months_and_milestone_description`,
+  `4_ai_requests_created_at_index` and `6_ai_spend_function`) plus
+  restricted-role RLS checks (no-context reads return zero rows, cross-tenant
+  select/update/delete/insert/reparent denied, own CRUD succeeds, account
+  deletion cascades, pre-auth functions work without context, global auth/AI
+  retention purges still work in batches, the cross-tenant AI spend total is
+  callable, and `_prisma_migrations` is inaccessible). Requires `psql`,
+  `createdb`, `dropdb`.
   Set `TEST_DATABASE_URL` to use an existing disposable database and
   `TEST_APP_ROLE` to an existing non-owner `NOBYPASSRLS` role. This suite is
   separate from `npm test` because it needs PostgreSQL.
@@ -899,6 +1015,16 @@ in the past, AI caps/retention, and validation of user input lengths.
   `4_ai_requests_created_at_index` adds the global `created_at` index used by
   the purge. Only counts are logged; failure handling relies on structured
   error logs and the cleanup script's nonzero exit.
+- **AI planning assistant (FR-AI-01..07, §7.2):** proposals are returned as
+  grouped arrays per kind (`milestones`/`tasks`/`habits`) and accepted items are
+  created through the existing domain endpoints; no AI-specific tables were
+  added beyond `ai_requests`. Every kind requires `goalId` (the goal must belong
+  to the caller, non-default), `break_down_milestone` also requires
+  `milestoneId` in the same goal, and journal/check-in opt-in is not exposed so
+  private text is never sent. Budget windows are UTC day/month; the
+  cross-tenant spend total uses the `ai_spend_since` `SECURITY DEFINER`
+  function (migration `6_ai_spend_function`). The one-in-flight guard is
+  in-process, matching the single-instance deployment target.
 - **Strict RLS (`5_row_level_security`):** table owners bypass RLS, so runtime
   uses a separate non-owner `NOBYPASSRLS` role while the migration owner keeps
   schema/function ownership. Because pre-auth lookups and cross-tenant cleanup

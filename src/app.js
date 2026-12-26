@@ -26,6 +26,8 @@ import { GoalRepository } from "./repositories/goal.repository.js";
 import { GoalService } from "./services/goal.service.js";
 import { MilestoneService } from "./services/milestone.service.js";
 import { TaskService } from "./services/task.service.js";
+import { AiService } from "./services/ai.service.js";
+import { createAiProvider } from "./lib/ai/provider.js";
 
 function appendVary(res, ...values) {
   const existing = res.getHeader("Vary");
@@ -50,6 +52,8 @@ export function createApp({
   goalRepository,
   journalRepository,
   aiRequestRepository,
+  aiProvider,
+  aiService: injectedAiService,
 }) {
   const app = express();
 
@@ -86,8 +90,42 @@ export function createApp({
     new TodayService(habitRepo, goalRepo, journalRepo, authRepo),
     tenantDb,
   );
+
+  // AI planning assistant: optional (kill switch via AI_ENABLED), proposals
+  // only. A custom service or provider can be injected by tests; the provider
+  // itself only talks to the configured OpenAI-compatible endpoint.
+  const provider = aiProvider || createAiProvider({
+    baseUrl: env.AI_BASE_URL ?? "https://api.groq.com/openai/v1",
+    apiKey: env.AI_API_KEY ?? null,
+    model: env.AI_MODEL ?? "openai/gpt-oss-20b",
+    timeoutMs: env.AI_TIMEOUT_MS ?? 30_000,
+    maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS ?? 1024,
+  });
+  // AiService manages its own short tenant transactions so the (potentially
+  // 30 s) provider call never runs inside a database transaction.
+  const aiService = injectedAiService || new AiService(
+    aiRequestRepo,
+    provider,
+    authRepo,
+    goalRepo,
+    {
+      enabled: env.AI_ENABLED ?? false,
+      model: env.AI_MODEL ?? "openai/gpt-oss-20b",
+      perMinuteLimit: env.AI_USER_LIMIT_PER_MINUTE ?? 5,
+      perDayLimit: env.AI_USER_LIMIT_PER_DAY ?? 20,
+      dailyBudgetUsd: env.AI_DAILY_BUDGET_USD ?? 1,
+      monthlyBudgetUsd: env.AI_MONTHLY_BUDGET_USD ?? 10,
+      priceInputPerMillion: env.AI_PRICE_INPUT_PER_MILLION ?? 0,
+      priceOutputPerMillion: env.AI_PRICE_OUTPUT_PER_MILLION ?? 0,
+      maxInputChars: env.AI_MAX_INPUT_CHARS ?? 4000,
+      maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS ?? 1024,
+    },
+    { db },
+  );
+
   app.locals.authService = authService; // used by authenticate middleware
   app.locals.retentionService = retentionService; // used by the server cleanup timer
+  app.locals.aiService = aiService;
 
   const limiters = createRateLimiters();
   const allowedOrigins = new Set(corsOrigins || env.CORS_ORIGINS || []);
@@ -227,6 +265,7 @@ export function createApp({
       taskService,
       journalService,
       todayService,
+      aiService,
       limiters,
     }),
   );

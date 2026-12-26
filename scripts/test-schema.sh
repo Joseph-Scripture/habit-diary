@@ -579,6 +579,16 @@ run_val "AI retention purge removes old rows and keeps recent rows across tenant
   "SELECT (SELECT count(*) FROM ai_requests WHERE id IN (500, 501)) || '|' ||
           (SELECT count(*) FROM ai_requests WHERE id IN (502, 503))" \
   "2|0"
+run_as_app_val "global AI spend guard sums costs across tenants" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   INSERT INTO ai_requests (user_id, kind, model, input_tokens, output_tokens, cost_usd)
+   VALUES ('$U3', 'plan_goal', 'test-model', 100, 50, 0.001250);
+   COMMIT;
+   BEGIN; SET LOCAL app.current_user_id = '$U4';
+   INSERT INTO ai_requests (user_id, kind, model, input_tokens, output_tokens, cost_usd)
+   VALUES ('$U4', 'plan_goal', 'test-model', 200, 80, 0.002500);
+   COMMIT;
+   SELECT ai_spend_since(now() - interval '1 day');" "0.003750"
 run_as_app_err "runtime role cannot read Prisma migration metadata" \
   "SELECT count(*) FROM _prisma_migrations" \
   "permission denied"

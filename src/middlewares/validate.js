@@ -2,6 +2,7 @@ import { body, param, query, validationResult } from "express-validator";
 import { AppError } from "../lib/app-error.js";
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from "../lib/password-policy.js";
 import { isValidDateOnly } from "../lib/date-only.js";
+import { AI_KINDS } from "../lib/ai/schemas.js";
 
 function handleValidationErrors(req, res, next) {
   const result = validationResult(req);
@@ -634,3 +635,23 @@ export const saveJournalForDayRules = [
 ];
 
 export const deleteJournalDayRules = [journalDayParam()];
+
+// ── AI suggestions ─────────────────────────────────────────────────────────
+
+export const suggestAiRules = [
+  body("kind")
+    .exists({ values: "falsy" }).withMessage("kind is required.").bail()
+    .isString().withMessage("kind must be a string.").bail()
+    .isIn(AI_KINDS).withMessage(`kind must be one of: ${AI_KINDS.join(", ")}.`),
+  body("goalId")
+    .exists({ values: "falsy" }).withMessage("goalId is required.").bail()
+    .isInt({ min: 1 }).withMessage("goalId must be a positive integer.").bail()
+    .toInt(),
+  body("milestoneId")
+    .optional({ values: "null" })
+    .isInt({ min: 1 }).withMessage("milestoneId must be a positive integer.").bail()
+    .toInt(),
+  body("milestoneId")
+    .if(body("kind").equals("break_down_milestone"))
+    .exists({ values: "falsy" }).withMessage("milestoneId is required for break_down_milestone."),
+];

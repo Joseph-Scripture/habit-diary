@@ -8,6 +8,7 @@ import { createGoalsRouter } from "./goals.routes.js";
 import { createMilestonesRouter } from "./milestones.routes.js";
 import { createTasksRouter } from "./tasks.routes.js";
 import { createJournalRouter } from "./journal.routes.js";
+import { createAiRouter } from "./ai.routes.js";
 
 export function createV1Router({
   authService,
@@ -18,6 +19,7 @@ export function createV1Router({
   taskService,
   journalService,
   todayService,
+  aiService,
   limiters,
 }) {
   const router = Router();
@@ -31,9 +33,7 @@ export function createV1Router({
   router.use("/goals", createGoalsRouter(goalService, milestoneService, taskService));
   router.use("/milestones", createMilestonesRouter(milestoneService));
   router.use("/tasks", createTasksRouter(taskService));
-
-  // Future routes registered here as domains are built:
-  //   router.use("/ai", createAiRouter(services.aiService));
+  router.use("/ai", createAiRouter(aiService));
 
   return router;
 }

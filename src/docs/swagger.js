@@ -57,6 +57,10 @@ const definition = {
       name: "Tasks",
       description: "Goal tasks, due states, completion toggles and filters",
     },
+    {
+      name: "AI",
+      description: "Optional AI planning assistant — structured proposals only, nothing is saved",
+    },
   ],
   components: {
     securitySchemes: {
@@ -585,6 +589,80 @@ const definition = {
             format: "date",
             description: "Only on PUT /v1/journal: optional day, defaults to the current diary day.",
             example: "2026-12-21",
+          },
+        },
+      },
+      AiMilestoneSuggestion: {
+        type: "object",
+        required: ["title", "description"],
+        properties: {
+          title: { type: "string", maxLength: 200, example: "Run a half marathon" },
+          description: {
+            type: "string",
+            maxLength: 2000,
+            nullable: true,
+            example: "Build up to 21 km by the end of the year.",
+          },
+        },
+      },
+      AiTaskSuggestion: {
+        type: "object",
+        required: ["title"],
+        properties: {
+          title: { type: "string", maxLength: 200, example: "Book a running gait analysis" },
+        },
+      },
+      AiHabitSuggestion: {
+        type: "object",
+        required: ["title", "unit", "targetAmount", "timesPerWeek"],
+        properties: {
+          title: { type: "string", maxLength: 200, example: "Morning run" },
+          unit: { type: "string", maxLength: 40, nullable: true, example: "km" },
+          targetAmount: {
+            type: "number",
+            nullable: true,
+            description: "Positive amount with at most 2 decimals; null together with unit for a yes/no habit.",
+            example: 5,
+          },
+          timesPerWeek: { type: "integer", minimum: 1, maximum: 7, example: 3 },
+        },
+      },
+      AiSuggestionRequest: {
+        type: "object",
+        required: ["kind", "goalId"],
+        properties: {
+          kind: {
+            type: "string",
+            enum: ["plan_goal", "break_down_milestone", "suggest_habits"],
+            example: "plan_goal",
+          },
+          goalId: {
+            type: "integer",
+            minimum: 1,
+            description: "The signed-in user's non-default goal.",
+            example: 1,
+          },
+          milestoneId: {
+            type: "integer",
+            minimum: 1,
+            description: "Required for `break_down_milestone`; must belong to goalId.",
+            example: 4,
+          },
+        },
+      },
+      AiSuggestionsResponse: {
+        type: "object",
+        required: ["kind", "suggestions"],
+        properties: {
+          kind: { type: "string", enum: ["plan_goal", "break_down_milestone", "suggest_habits"] },
+          suggestions: {
+            type: "object",
+            description: "Proposal groups for the requested kind; nothing has been persisted.",
+            properties: {
+              milestones: { type: "array", items: { $ref: "#/components/schemas/AiMilestoneSuggestion" } },
+              tasks: { type: "array", items: { $ref: "#/components/schemas/AiTaskSuggestion" } },
+              habits: { type: "array", items: { $ref: "#/components/schemas/AiHabitSuggestion" } },
+            },
           },
         },
       },

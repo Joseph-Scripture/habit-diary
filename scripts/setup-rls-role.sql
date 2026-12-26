@@ -26,6 +26,7 @@ REVOKE ALL ON FUNCTION auth_find_password_reset(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION auth_delete_session(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION auth_purge_expired(timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION retention_purge_ai_requests(timestamptz, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION ai_spend_since(timestamptz) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA public TO :"app_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
@@ -42,6 +43,7 @@ GRANT EXECUTE ON FUNCTION auth_find_password_reset(text) TO :"app_role";
 GRANT EXECUTE ON FUNCTION auth_delete_session(text) TO :"app_role";
 GRANT EXECUTE ON FUNCTION auth_purge_expired(timestamptz) TO :"app_role";
 GRANT EXECUTE ON FUNCTION retention_purge_ai_requests(timestamptz, integer) TO :"app_role";
+GRANT EXECUTE ON FUNCTION ai_spend_since(timestamptz) TO :"app_role";
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"app_role";

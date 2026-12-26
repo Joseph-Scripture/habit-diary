@@ -75,6 +75,29 @@ export function loadEnv() {
     return defaultValue;
   };
 
+  const readNumber = (name, defaultValue, { min, max } = {}) => {
+    const value = raw[name];
+    if (value === undefined || value === "") return defaultValue;
+    const text = String(value).trim();
+    if (!/^\d+(\.\d+)?$/.test(text)) {
+      errors.push(`${name} must be a non-negative number`);
+      return defaultValue;
+    }
+    const parsed = Number(text);
+    if (!Number.isFinite(parsed)) {
+      errors.push(`${name} must be a number`);
+      return defaultValue;
+    }
+    if ((min !== undefined && parsed < min) || (max !== undefined && parsed > max)) {
+      const bounds = min !== undefined && max !== undefined
+        ? `between ${min} and ${max}`
+        : min !== undefined ? `at least ${min}` : `at most ${max}`;
+      errors.push(`${name} must be ${bounds}`);
+      return defaultValue;
+    }
+    return parsed;
+  };
+
   // ── HTTP / CORS ───────────────────────────────────────────────────────────
   const docsEnabled = parseBool("DOCS_ENABLED", true);
   const rawCors = raw.CORS_ORIGINS ?? (nodeEnv === "production" ? "" : "http://localhost:5173");
@@ -103,6 +126,37 @@ export function loadEnv() {
   const cleanupInterval = readInt("CLEANUP_INTERVAL_SECONDS", 24 * 60 * 60, { min: 60 });
   const aiRequestRetentionDays = readInt("AI_REQUEST_RETENTION_DAYS", 180, { min: 35 });
   const aiRequestPurgeBatchSize = readInt("AI_REQUEST_PURGE_BATCH_SIZE", 1000, { min: 1, max: 10000 });
+
+  // ── AI planning assistant (optional; kill switch disables it) ─────────────
+  const aiEnabled = parseBool("AI_ENABLED", false);
+  const aiProvider = String(raw.AI_PROVIDER || "groq").trim().toLowerCase();
+  if (!["groq", "openai-compatible", "ollama"].includes(aiProvider)) {
+    errors.push("AI_PROVIDER must be one of: groq, openai-compatible, ollama");
+  }
+  const defaultAiBaseUrl = aiProvider === "ollama"
+    ? "http://localhost:11434/v1"
+    : "https://api.groq.com/openai/v1";
+  const aiBaseUrl = String(raw.AI_BASE_URL || defaultAiBaseUrl).trim().replace(/\/+$/, "");
+  if (!isHttpUrl(aiBaseUrl)) {
+    errors.push("AI_BASE_URL must be a valid http:// or https:// URL");
+  }
+  const aiApiKey = raw.AI_API_KEY || null;
+  if (aiEnabled && aiProvider !== "ollama" && !aiApiKey) {
+    errors.push("AI_API_KEY is required when AI_ENABLED is true");
+  }
+  const aiModel = String(raw.AI_MODEL || "openai/gpt-oss-20b").trim();
+  if (aiModel.length === 0 || aiModel.length > 200) {
+    errors.push("AI_MODEL must be between 1 and 200 characters");
+  }
+  const aiTimeoutMs = readInt("AI_TIMEOUT_MS", 30_000, { min: 1000, max: 120_000 });
+  const aiUserLimitPerMinute = readInt("AI_USER_LIMIT_PER_MINUTE", 5, { min: 1, max: 1000 });
+  const aiUserLimitPerDay = readInt("AI_USER_LIMIT_PER_DAY", 20, { min: 1, max: 10_000 });
+  const aiDailyBudgetUsd = readNumber("AI_DAILY_BUDGET_USD", 1, { min: 0.01, max: 100_000 });
+  const aiMonthlyBudgetUsd = readNumber("AI_MONTHLY_BUDGET_USD", 10, { min: 0.01, max: 1_000_000 });
+  const aiPriceInputPerMillion = readNumber("AI_PRICE_INPUT_PER_MILLION", 0, { min: 0 });
+  const aiPriceOutputPerMillion = readNumber("AI_PRICE_OUTPUT_PER_MILLION", 0, { min: 0 });
+  const aiMaxInputChars = readInt("AI_MAX_INPUT_CHARS", 4000, { min: 100, max: 100_000 });
+  const aiMaxOutputTokens = readInt("AI_MAX_OUTPUT_TOKENS", 1024, { min: 64, max: 8192 });
 
   // ── SMTP ──────────────────────────────────────────────────────────────────
   const smtpHost = raw.SMTP_HOST || null;
@@ -134,6 +188,20 @@ export function loadEnv() {
     CLEANUP_INTERVAL_SECONDS: cleanupInterval,
     AI_REQUEST_RETENTION_DAYS: aiRequestRetentionDays,
     AI_REQUEST_PURGE_BATCH_SIZE: aiRequestPurgeBatchSize,
+    AI_ENABLED: aiEnabled,
+    AI_PROVIDER: aiProvider,
+    AI_BASE_URL: aiBaseUrl,
+    AI_API_KEY: aiApiKey,
+    AI_MODEL: aiModel,
+    AI_TIMEOUT_MS: aiTimeoutMs,
+    AI_USER_LIMIT_PER_MINUTE: aiUserLimitPerMinute,
+    AI_USER_LIMIT_PER_DAY: aiUserLimitPerDay,
+    AI_DAILY_BUDGET_USD: aiDailyBudgetUsd,
+    AI_MONTHLY_BUDGET_USD: aiMonthlyBudgetUsd,
+    AI_PRICE_INPUT_PER_MILLION: aiPriceInputPerMillion,
+    AI_PRICE_OUTPUT_PER_MILLION: aiPriceOutputPerMillion,
+    AI_MAX_INPUT_CHARS: aiMaxInputChars,
+    AI_MAX_OUTPUT_TOKENS: aiMaxOutputTokens,
     CORS_ORIGINS: corsOrigins,
     SMTP_HOST: smtpHost,
     SMTP_PORT: smtpPort,
