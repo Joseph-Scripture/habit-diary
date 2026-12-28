@@ -61,6 +61,14 @@ const definition = {
       name: "AI",
       description: "Optional AI planning assistant — structured proposals only, nothing is saved",
     },
+    {
+      name: "Insights",
+      description: "Derived habit analytics, completion heatmap, streaks and goal progress",
+    },
+    {
+      name: "Notifications",
+      description: "Web Push reminder preferences and browser subscriptions",
+    },
   ],
   components: {
     securitySchemes: {

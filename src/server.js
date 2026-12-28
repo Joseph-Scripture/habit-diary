@@ -34,6 +34,26 @@ const cleanupTimer = setInterval(runRetentionCleanup, env.CLEANUP_INTERVAL_SECON
 cleanupTimer.unref();
 runRetentionCleanup();
 
+// ── Periodic Web Push reminder dispatch (only when push is configured) ─────
+
+let pushTimer = null;
+if (env.PUSH_ENABLED && app.locals.notificationService) {
+  const notificationService = app.locals.notificationService;
+  async function runPushDispatch() {
+    try {
+      const stats = await notificationService.dispatchDue();
+      if (stats.sent || stats.failed || stats.removed) {
+        logger.info("Push reminder dispatch finished", stats);
+      }
+    } catch (err) {
+      logger.error("Push reminder dispatch failed", { message: err.message });
+    }
+  }
+  pushTimer = setInterval(runPushDispatch, env.PUSH_DISPATCH_INTERVAL_SECONDS * 1000);
+  pushTimer.unref();
+  runPushDispatch();
+}
+
 // ── Graceful shutdown ───────────────────────────────────────────────────────
 
 const FORCE_SHUTDOWN_MS = 10_000;
@@ -44,6 +64,7 @@ function shutdown(signal, exitCode = 0) {
   shuttingDown = true;
   logger.info("Shutting down", { signal });
   clearInterval(cleanupTimer);
+  if (pushTimer) clearInterval(pushTimer);
 
   const forceExit = setTimeout(() => {
     logger.warn("Forced shutdown after timeout", { timeoutMs: FORCE_SHUTDOWN_MS });

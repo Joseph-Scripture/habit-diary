@@ -40,7 +40,11 @@ export class AuthController {
   async login(req, res, next) {
     try {
       const { email, password } = req.body;
-      const { rawToken, expiresAt } = await this.authService.login({ email, password });
+      const { rawToken, expiresAt } = await this.authService.login({
+        email,
+        password,
+        userAgent: req.get("user-agent") || null,
+      });
       setSessionCookie(res, { rawToken, expiresAt, secure: isSecureRequest(req) });
       res.json({ message: "Signed in successfully." });
     } catch (err) { next(err); }

@@ -812,6 +812,8 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "Milestones",
     "Tasks",
     "AI",
+    "Insights",
+    "Notifications",
   ]);
 
   const expected = {
@@ -825,6 +827,9 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "delete /v1/auth/account": "Delete the signed-in user's account",
     "get /v1/me": "Get the signed-in user's profile and preferences",
     "patch /v1/me": "Update profile and preferences",
+    "get /v1/me/sessions": "List active sessions and devices",
+    "delete /v1/me/sessions/{id}": "Revoke a session/device",
+    "get /v1/me/export": "Export all account content as JSON or CSV ZIP",
     "get /v1/habits": "List the signed-in user's active habits",
     "post /v1/habits": "Create a habit with its first schedule and monthly plan",
     "get /v1/habits/{id}": "Get a habit with its schedule and monthly plan",
@@ -865,6 +870,11 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "patch /v1/tasks/{id}": "Update, complete, uncomplete or re-link a task",
     "delete /v1/tasks/{id}": "Delete a task",
     "post /v1/ai/suggestions": "Request AI planning suggestions (proposals only)",
+    "get /v1/insights": "Get habit analytics, heatmap, streaks and goal progress",
+    "get /v1/notifications": "Get push notification configuration, preferences and subscriptions",
+    "patch /v1/notifications/preferences": "Update reminder preferences",
+    "post /v1/notifications/subscriptions": "Register a browser push subscription",
+    "delete /v1/notifications/subscriptions/{id}": "Remove a browser push subscription",
   };
 
   const documented = {};
@@ -930,6 +940,14 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     ["/v1/tasks/{id}", "patch"],
     ["/v1/tasks/{id}", "delete"],
     ["/v1/ai/suggestions", "post"],
+    ["/v1/me/sessions", "get"],
+    ["/v1/me/sessions/{id}", "delete"],
+    ["/v1/me/export", "get"],
+    ["/v1/insights", "get"],
+    ["/v1/notifications", "get"],
+    ["/v1/notifications/preferences", "patch"],
+    ["/v1/notifications/subscriptions", "post"],
+    ["/v1/notifications/subscriptions/{id}", "delete"],
   ]) {
     assert.deepEqual(spec.paths[path][method].security, [{ sessionCookie: [] }], `${method} ${path}`);
   }

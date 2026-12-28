@@ -28,6 +28,13 @@ import { MilestoneService } from "./services/milestone.service.js";
 import { TaskService } from "./services/task.service.js";
 import { AiService } from "./services/ai.service.js";
 import { createAiProvider } from "./lib/ai/provider.js";
+import { NotificationRepository } from "./repositories/notification.repository.js";
+import { NotificationService } from "./services/notification.service.js";
+import { createWebPushSender } from "./lib/push.js";
+import { ExportRepository } from "./repositories/export.repository.js";
+import { ExportService } from "./services/export.service.js";
+import { AnalyticsRepository } from "./repositories/analytics.repository.js";
+import { AnalyticsService } from "./services/analytics.service.js";
 
 function appendVary(res, ...values) {
   const existing = res.getHeader("Vary");
@@ -54,6 +61,13 @@ export function createApp({
   aiRequestRepository,
   aiProvider,
   aiService: injectedAiService,
+  notificationRepository,
+  notificationService: injectedNotificationService,
+  pushSender,
+  exportRepository,
+  exportService: injectedExportService,
+  analyticsRepository,
+  analyticsService: injectedAnalyticsService,
 }) {
   const app = express();
 
@@ -123,9 +137,30 @@ export function createApp({
     { db },
   );
 
+  // ── Push notifications, export and analytics ─────────────────────────────
+  const notificationRepo = notificationRepository || new NotificationRepository(tenantDb);
+  const notificationService = injectedNotificationService || new NotificationService(
+    notificationRepo,
+    authRepo,
+    todayService,
+    pushSender || createWebPushSender(env),
+    env,
+  );
+  const exportRepo = exportRepository || new ExportRepository(tenantDb);
+  const exportService = injectedExportService || wrapTenantService(
+    new ExportService(exportRepo, authRepo),
+    tenantDb,
+  );
+  const analyticsRepo = analyticsRepository || new AnalyticsRepository(tenantDb);
+  const analyticsService = injectedAnalyticsService || wrapTenantService(
+    new AnalyticsService(analyticsRepo, authRepo),
+    tenantDb,
+  );
+
   app.locals.authService = authService; // used by authenticate middleware
   app.locals.retentionService = retentionService; // used by the server cleanup timer
   app.locals.aiService = aiService;
+  app.locals.notificationService = notificationService; // used by the push dispatcher timer
 
   const limiters = createRateLimiters();
   const allowedOrigins = new Set(corsOrigins || env.CORS_ORIGINS || []);
@@ -266,6 +301,9 @@ export function createApp({
       journalService,
       todayService,
       aiService,
+      notificationService,
+      exportService,
+      analyticsService,
       limiters,
     }),
   );

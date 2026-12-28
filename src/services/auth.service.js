@@ -4,6 +4,7 @@ import { generateToken, hashToken } from "../lib/crypto.js";
 import { passwordErrors } from "../lib/password-policy.js";
 import * as defaultMailer from "../lib/mailer.js";
 import { logger } from "../config/logger.js";
+import { notFound } from "../lib/input-rules.js";
 
 const BCRYPT_ROUNDS = 12;
 // Valid-format bcrypt hash; compared against when the user does not exist so
@@ -66,7 +67,7 @@ export class AuthService {
 
   // ── Login ─────────────────────────────────────────────────────────────────
 
-  async login({ email, password }) {
+  async login({ email, password, userAgent = null }) {
     const user = await this.authRepo.findUserByEmail(normalizeEmail(email));
     const passwordMatch = await bcrypt.compare(password, user?.passwordHash || DUMMY_HASH);
 
@@ -74,14 +75,14 @@ export class AuthService {
       throw new AppError({ statusCode: 401, code: "invalid_credentials", message: "Invalid email or password." });
     }
 
-    return this._createSession(user.id);
+    return this._createSession(user.id, userAgent);
   }
 
-  async _createSession(userId) {
+  async _createSession(userId, userAgent = null) {
     const rawToken = generateToken();
     const tokenHash = hashToken(rawToken);
     const expiresAt = new Date(Date.now() + this.env.SESSION_LIFETIME_SECONDS * 1000);
-    await this.authRepo.createSession({ userId, tokenHash, expiresAt });
+    await this.authRepo.createSession({ userId, tokenHash, expiresAt, userAgent });
     return { rawToken, expiresAt };
   }
 
@@ -159,13 +160,41 @@ export class AuthService {
     return this.authRepo.purgeExpired(new Date());
   }
 
-  // ── Authenticate session (called by middleware) ───────────────────────────
+  // ── Sessions (called by middleware and Settings) ──────────────────────────
 
-  async authenticateSession(rawToken) {
+  async authenticateSessionDetails(rawToken) {
     if (!rawToken) return null;
     const tokenHash = hashToken(rawToken);
     const session = await this.authRepo.findSession(tokenHash);
     if (!session || session.expiresAt < new Date()) return null;
-    return session.user;
+    try {
+      await this.authRepo.touchSession?.(tokenHash, new Date());
+    } catch (err) {
+      logger.warn("Failed to update session last-used timestamp", { message: err?.message });
+    }
+    return session;
+  }
+
+  async authenticateSession(rawToken) {
+    const session = await this.authenticateSessionDetails(rawToken);
+    return session?.user ?? null;
+  }
+
+  async listSessions(userId, currentSessionId = null) {
+    const sessions = await this.authRepo.listSessions(userId, new Date());
+    return sessions.map((session) => ({
+      id: session.id,
+      createdAt: session.createdAt,
+      lastUsedAt: session.lastUsedAt ?? session.createdAt,
+      expiresAt: session.expiresAt,
+      userAgent: session.userAgent ?? null,
+      current: session.id === currentSessionId,
+    }));
+  }
+
+  async revokeSession(userId, sessionId, currentSessionId = null) {
+    const result = await this.authRepo.deleteSessionById(userId, sessionId);
+    if (!result?.count) throw notFound("Session not found.");
+    return { message: "Session revoked.", current: sessionId === currentSessionId };
   }
 }

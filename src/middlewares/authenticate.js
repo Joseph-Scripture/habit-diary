@@ -11,14 +11,15 @@ export async function authenticate(req, res, next) {
     }
 
     const authService = req.app.locals.authService;
-    const user = await authService.authenticateSession(rawToken);
+    const session = await authService.authenticateSessionDetails(rawToken);
 
-    if (!user) {
+    if (!session?.user) {
       clearSessionCookie(res, secure);
       throw new AppError({ statusCode: 401, code: "unauthenticated", message: "Session expired or invalid." });
     }
 
-    req.user = user;
+    req.user = session.user;
+    req.sessionId = session.id;
     req.sessionTokenHash = hashToken(rawToken);
     next();
   } catch (err) {

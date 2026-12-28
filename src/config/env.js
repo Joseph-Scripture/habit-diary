@@ -158,6 +158,24 @@ export function loadEnv() {
   const aiMaxInputChars = readInt("AI_MAX_INPUT_CHARS", 4000, { min: 100, max: 100_000 });
   const aiMaxOutputTokens = readInt("AI_MAX_OUTPUT_TOKENS", 1024, { min: 64, max: 8192 });
 
+  // ── Web Push notifications (optional; disabled by default) ────────────────
+  const pushEnabled = parseBool("PUSH_ENABLED", false);
+  const vapidPublicKey = raw.VAPID_PUBLIC_KEY ? String(raw.VAPID_PUBLIC_KEY).trim() : null;
+  const vapidPrivateKey = raw.VAPID_PRIVATE_KEY ? String(raw.VAPID_PRIVATE_KEY).trim() : null;
+  const vapidSubject = raw.VAPID_SUBJECT ? String(raw.VAPID_SUBJECT).trim() : null;
+  const pushDispatchIntervalSeconds = readInt("PUSH_DISPATCH_INTERVAL_SECONDS", 60, { min: 10, max: 3600 });
+  const pushDispatchWindowSeconds = readInt("PUSH_DISPATCH_WINDOW_SECONDS", 90, { min: 30, max: 900 });
+
+  if (pushEnabled) {
+    if (!vapidPublicKey) errors.push("VAPID_PUBLIC_KEY is required when PUSH_ENABLED is true");
+    if (!vapidPrivateKey) errors.push("VAPID_PRIVATE_KEY is required when PUSH_ENABLED is true");
+    if (!vapidSubject) {
+      errors.push("VAPID_SUBJECT is required when PUSH_ENABLED is true");
+    } else if (!/^mailto:[^\s@]+@[^\s@]+$/.test(vapidSubject) && !isHttpUrl(vapidSubject)) {
+      errors.push("VAPID_SUBJECT must be a mailto: address or an http(s) URL");
+    }
+  }
+
   // ── SMTP ──────────────────────────────────────────────────────────────────
   const smtpHost = raw.SMTP_HOST || null;
   const smtpPort = readInt("SMTP_PORT", 587, { min: 1, max: 65535 });
@@ -203,6 +221,12 @@ export function loadEnv() {
     AI_MAX_INPUT_CHARS: aiMaxInputChars,
     AI_MAX_OUTPUT_TOKENS: aiMaxOutputTokens,
     CORS_ORIGINS: corsOrigins,
+    PUSH_ENABLED: pushEnabled,
+    VAPID_PUBLIC_KEY: vapidPublicKey,
+    VAPID_PRIVATE_KEY: vapidPrivateKey,
+    VAPID_SUBJECT: vapidSubject,
+    PUSH_DISPATCH_INTERVAL_SECONDS: pushDispatchIntervalSeconds,
+    PUSH_DISPATCH_WINDOW_SECONDS: pushDispatchWindowSeconds,
     SMTP_HOST: smtpHost,
     SMTP_PORT: smtpPort,
     SMTP_USER: smtpUser,

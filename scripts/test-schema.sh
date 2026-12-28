@@ -395,7 +395,7 @@ run_val "account deletion cascades to goals, milestones, journal, AI requests, s
 # with app.current_user_id set transaction-locally (or absent pre-auth).
 
 run_val "RLS enabled on every tenant table" \
-  "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND rowsecurity" "12"
+  "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND rowsecurity" "15"
 run_val "runtime role is restricted and owns no tables" \
   "SELECT (NOT r.rolsuper AND NOT r.rolbypassrls)::text || '|' ||
           (SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner = '$APP_ROLE')
@@ -440,6 +440,16 @@ run_ok "seed two tenants for RLS checks" \
      ('$U4', app_day('Europe/Paris') - 1, 'Journal B');
    INSERT INTO ai_requests (id, user_id, created_at) VALUES
      (500, '$U3', now() - interval '1 day'), (501, '$U4', now() - interval '1 day');
+   INSERT INTO notification_preferences (user_id) VALUES ('$U3'), ('$U4');
+   INSERT INTO push_subscriptions (user_id, session_id, endpoint, endpoint_hash, p256dh, auth)
+   SELECT '$U3', id, 'https://push.example/a', repeat('a', 64), 'p256dh-a', 'auth-a'
+   FROM sessions WHERE token_hash = repeat('3', 64);
+   INSERT INTO push_subscriptions (user_id, session_id, endpoint, endpoint_hash, p256dh, auth)
+   SELECT '$U4', id, 'https://push.example/b', repeat('b', 64), 'p256dh-b', 'auth-b'
+   FROM sessions WHERE token_hash = repeat('4', 64);
+   INSERT INTO push_deliveries (user_id, endpoint_hash, kind, period_key) VALUES
+     ('$U3', repeat('a', 64), 'daily_reminder', '2026-12-28'),
+     ('$U4', repeat('b', 64), 'weekly_review', '2026-W52');
    COMMIT;"
 
 run_as_app_val "no tenant context returns zero rows across every tenant table" \
@@ -456,6 +466,9 @@ run_as_app_val "no tenant context returns zero rows across every tenant table" \
      UNION ALL SELECT count(*) FROM tasks
      UNION ALL SELECT count(*) FROM journal_entries
      UNION ALL SELECT count(*) FROM ai_requests
+     UNION ALL SELECT count(*) FROM notification_preferences
+     UNION ALL SELECT count(*) FROM push_subscriptions
+     UNION ALL SELECT count(*) FROM push_deliveries
    ) counts" "0"
 run_as_app_val "empty/no context cannot update or delete rows" \
   "BEGIN;
@@ -536,9 +549,9 @@ run_as_app_val "pre-auth email lookup works without tenant context" \
    FROM auth_find_user_by_email('rls-a@example.com')" \
   "$U3|rls-a@example.com|RLS A|hash-a"
 run_as_app_val "session token lookup works without tenant context" \
-  "SELECT user_id::text || '|' || email || '|' || timezone
+  "SELECT user_id::text || '|' || email || '|' || timezone || '|' || (created_at IS NOT NULL)::text
    FROM auth_find_session(repeat('3',64))" \
-  "$U3|rls-a@example.com|Africa/Douala"
+  "$U3|rls-a@example.com|Africa/Douala|true"
 run_as_app_val "password reset token lookup works without tenant context" \
   "SELECT user_id::text || '|' || (used_at IS NULL)::text
    FROM auth_find_password_reset(repeat('c',64))" \

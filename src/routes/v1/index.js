@@ -9,6 +9,10 @@ import { createMilestonesRouter } from "./milestones.routes.js";
 import { createTasksRouter } from "./tasks.routes.js";
 import { createJournalRouter } from "./journal.routes.js";
 import { createAiRouter } from "./ai.routes.js";
+import { createNotificationsRouter } from "./notifications.routes.js";
+import { createSessionsRouter } from "./sessions.routes.js";
+import { createExportRouter } from "./export.routes.js";
+import { createInsightsRouter } from "./insights.routes.js";
 
 export function createV1Router({
   authService,
@@ -20,11 +24,16 @@ export function createV1Router({
   journalService,
   todayService,
   aiService,
+  notificationService,
+  exportService,
+  analyticsService,
   limiters,
 }) {
   const router = Router();
 
   router.use("/auth", createAuthRouter(authService, limiters));
+  router.use("/me/sessions", createSessionsRouter(authService));
+  router.use("/me/export", createExportRouter(exportService));
   router.use("/me", createMeRouter(profileService));
   router.use("/habits", createHabitsRouter(habitService));
   router.use("/check-ins", createCheckInsRouter(habitService));
@@ -34,6 +43,8 @@ export function createV1Router({
   router.use("/milestones", createMilestonesRouter(milestoneService));
   router.use("/tasks", createTasksRouter(taskService));
   router.use("/ai", createAiRouter(aiService));
+  router.use("/notifications", createNotificationsRouter(notificationService));
+  router.use("/insights", createInsightsRouter(analyticsService));
 
   return router;
 }

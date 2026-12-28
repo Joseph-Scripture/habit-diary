@@ -2,7 +2,7 @@
   "name": "habit-diary",
   "version": "0.1.0",
   "private": true,
-  "description": "Habit Diary \u2014 Node.js/Express HTTP API, PostgreSQL data layer (Prisma 7), email+password auth",
+  "description": "Habit Diary — Node.js/Express HTTP API, PostgreSQL data layer (Prisma 7), email+password auth",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -29,10 +29,12 @@
     "express": "^4.19.2",
     "express-rate-limit": "^8.7.6",
     "express-validator": "^7.3.2",
+    "fflate": "^0.8.4",
     "nodemailer": "^10.6.10",
     "pg": "8.23.1",
     "swagger-jsdoc": "^6.3.0",
-    "swagger-ui-express": "^5.0.1"
+    "swagger-ui-express": "^5.0.1",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "prisma": "7.10.1"

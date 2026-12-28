@@ -237,3 +237,23 @@ export function getHabitCalendar({ habit, checkIns = [], today, month, timezone 
 
   return { asOf: today, month: targetMonth, days };
 }
+
+// Raw day records for an arbitrary date range, used by analytics/insights.
+// Days before a habit starts (or after `today`) are omitted; neutral days such
+// as paused/archived days are included with `expected: false` so callers can
+// distinguish them from missing days.
+export function getHabitRecords({
+  habit,
+  checkIns = [],
+  today,
+  from,
+  to = today,
+  timezone = "Africa/Douala",
+}) {
+  const context = createContext({ habit, checkIns, today, timezone });
+  if (!context.start) return [];
+  const safeFrom = from && from > context.start ? from : context.start;
+  const safeTo = to < today ? to : today;
+  if (safeFrom > safeTo) return [];
+  return recordsBetween(context, safeFrom, safeTo);
+}

@@ -636,6 +636,30 @@ export const saveJournalForDayRules = [
 
 export const deleteJournalDayRules = [journalDayParam()];
 
+// ── Sessions, notifications, export and insights ─────────────────────────────
+
+export const deleteSessionRules = [
+  param("id")
+    .isUUID().withMessage("Session id must be a valid UUID."),
+];
+
+export const pushSubscriptionIdRules = [
+  param("id")
+    .isUUID().withMessage("Subscription id must be a valid UUID."),
+];
+
+export const exportDataRules = [
+  query("format")
+    .optional({ values: "falsy" })
+    .isIn(["json", "csv"]).withMessage("format must be one of: json, csv."),
+];
+
+export const getInsightsRules = [
+  query("range")
+    .optional({ values: "falsy" })
+    .isIn(["30d", "90d", "12m"]).withMessage("range must be one of: 30d, 90d, 12m."),
+];
+
 // ── AI suggestions ─────────────────────────────────────────────────────────
 
 export const suggestAiRules = [

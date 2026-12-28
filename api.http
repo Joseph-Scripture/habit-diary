@@ -1,0 +1,615 @@
+# Habit Diary API — manual request collection
+#
+# Works with the VS Code "REST Client" extension (or IntelliJ/WebStorm HTTP Client).
+# Start the API first:  npm run dev   (default: http://localhost:3000)
+#
+# How to use:
+#   1. Run "Register" once, then "Login". The client stores the HttpOnly session
+#      cookie automatically and sends it on every later request.
+#   2. Create the goal and milestone below, then set @goalId / @milestoneId
+#      (or paste them from the responses) before running the nested requests.
+#   3. IDs used by the mock data: goal = 1, milestone = 1, habit = 1, month = 1,
+#      check-in day = 2026-12-20. Update the variables if your database assigns
+#      different ids.
+#   4. @today must be the current diary day in the user's timezone (03:00 rollover).
+#      The sample value matches the date this file was written; change it before
+#      running today-only requests such as schedule correction.
+#
+# CSRF note: POST/PUT/PATCH/DELETE requests with a foreign Origin/Referer are
+# rejected with 403 csrf_failed. The REST Client sends no Origin, which is allowed.
+# Delete-account and logout-all are placed at the very end because they revoke
+# access or destroy the test account.
+
+@baseUrl = http://localhost:3000
+@email = alice@example.com
+@password = Correct-Horse-Battery9
+@newPassword = Brand-New-Password7
+@today = 2026-12-26
+
+@goalId = 1
+@milestoneId = 1
+@taskId = 1
+@habitId = 1
+@habitMonthId = 1
+
+### ---------------------------------------------------------------------------
+### 1. HEALTH & DOCS
+### ---------------------------------------------------------------------------
+
+# Service and database connectivity. No authentication required.
+GET {{baseUrl}}/healthz
+
+# OpenAPI JSON document containing every mounted route.
+GET {{baseUrl}}/docs.json
+
+### ---------------------------------------------------------------------------
+### 2. AUTHENTICATION
+### ---------------------------------------------------------------------------
+
+# Create an account. It is active immediately (no email verification).
+# Password must be 8-72 chars with lower/upper/digit/special character.
+# Expected: 201 with the public user.
+POST {{baseUrl}}/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}",
+  "name": "Alice"
+}
+
+# Same email again -> 409 email_taken (case-insensitive duplicate check).
+POST {{baseUrl}}/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "ALICE@example.com",
+  "password": "{{password}}",
+  "name": "Alice Duplicate"
+}
+
+# Weak password -> 422 validation_error with details.fieldErrors.password.
+POST {{baseUrl}}/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "weak@example.com",
+  "password": "weak"
+}
+
+# Sign in. Sets the session_token cookie used by all authenticated requests below.
+POST {{baseUrl}}/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+# Wrong password -> 401 invalid_credentials.
+POST {{baseUrl}}/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "Totally-Wrong-Password1!"
+}
+
+# Read the signed-in user via the auth-scoped endpoint.
+GET {{baseUrl}}/v1/auth/me
+
+# Request a password reset email. Always returns the same generic 200 message
+# so account existence cannot be probed. In development the reset link is logged
+# by the mailer (or sent via SMTP when configured).
+POST {{baseUrl}}/v1/auth/forgot-password
+Content-Type: application/json
+
+{
+  "email": "{{email}}"
+}
+
+# Consume a reset token from the reset email link. Mock token shows the error
+# shape (400 invalid_token); paste a real token from the email/log to succeed.
+# On success all existing sessions are revoked.
+POST {{baseUrl}}/v1/auth/reset-password
+Content-Type: application/json
+
+{
+  "token": "mock-reset-token-from-email",
+  "password": "{{newPassword}}"
+}
+
+### ---------------------------------------------------------------------------
+### 3. PROFILE & PREFERENCES
+### ---------------------------------------------------------------------------
+
+# Read profile/preferences (same public user shape as /v1/auth/me).
+GET {{baseUrl}}/v1/me
+
+# Partial update: name, timezone and/or locale. At least one field required.
+# Email is read-only and unknown fields are ignored.
+PATCH {{baseUrl}}/v1/me
+Content-Type: application/json
+
+{
+  "name": "Alice Martin",
+  "timezone": "Europe/Paris",
+  "locale": "fr"
+}
+
+# Invalid timezone -> 422 validation_error with fieldErrors.timezone.
+PATCH {{baseUrl}}/v1/me
+Content-Type: application/json
+
+{
+  "timezone": "Mars/Olympus_Mons"
+}
+
+# Clear the display name (blank/null clears it to null).
+PATCH {{baseUrl}}/v1/me
+Content-Type: application/json
+
+{
+  "name": null
+}
+
+### ---------------------------------------------------------------------------
+### 4. GOALS
+### ---------------------------------------------------------------------------
+
+# Create a goal for the current year. Expected: 201 { goal } with zeroed counts.
+POST {{baseUrl}}/v1/goals
+Content-Type: application/json
+
+{
+  "title": "Get fit in 2026",
+  "description": "Build a sustainable running and reading routine.",
+  "year": 2026
+}
+
+# List visible goals (hidden per-year default goals are excluded).
+# Query: year, archived=true|false, limit (1-100), cursor (opaque nextCursor).
+GET {{baseUrl}}/v1/goals?year=2026&archived=false&limit=20
+
+# Goal detail: milestones, habits, tasks, counts and derived progress.
+# Update @goalId above with the id returned by create-goal if it is not 1.
+GET {{baseUrl}}/v1/goals/{{goalId}}
+
+# Edit goal fields. Send at least one of title, description, year, archived.
+PATCH {{baseUrl}}/v1/goals/{{goalId}}
+Content-Type: application/json
+
+{
+  "title": "Get fit and read more in 2026",
+  "description": "Run three times a week and read every evening."
+}
+
+# Archive the goal (hides it from active lists; blocks new habits/check-ins under it).
+PATCH {{baseUrl}}/v1/goals/{{goalId}}
+Content-Type: application/json
+
+{
+  "archived": true
+}
+
+# Unarchive the goal so later requests can add children again.
+PATCH {{baseUrl}}/v1/goals/{{goalId}}
+Content-Type: application/json
+
+{
+  "archived": false
+}
+
+### ---------------------------------------------------------------------------
+### 5. MILESTONES
+### ---------------------------------------------------------------------------
+
+# Create a milestone inside the goal. dueDate is YYYY-MM-DD; position omitted
+# appends after the current maximum.
+POST {{baseUrl}}/v1/goals/{{goalId}}/milestones
+Content-Type: application/json
+
+{
+  "title": "Run a 10 km race",
+  "description": "Finish without stopping, under 60 minutes.",
+  "dueDate": "2026-12-31"
+}
+
+# Create a second milestone to exercise reordering and listing order.
+POST {{baseUrl}}/v1/goals/{{goalId}}/milestones
+Content-Type: application/json
+
+{
+  "title": "Complete 10 books",
+  "description": "One book roughly every five weeks.",
+  "dueDate": "2026-12-31"
+}
+
+# List milestones ordered by position, then id.
+GET {{baseUrl}}/v1/goals/{{goalId}}/milestones
+
+# Read a single milestone. Uses @milestoneId (first milestone created above).
+GET {{baseUrl}}/v1/milestones/{{milestoneId}}
+
+# Edit milestone fields (title, description, dueDate, position, completed).
+PATCH {{baseUrl}}/v1/milestones/{{milestoneId}}
+Content-Type: application/json
+
+{
+  "description": "Finish strong in under 60 minutes.",
+  "completed": true
+}
+
+# Reorder milestones atomically: must list every milestone of the goal exactly once.
+# Replace the ids with the ones returned by the list request if needed.
+PUT {{baseUrl}}/v1/goals/{{goalId}}/milestones/order
+Content-Type: application/json
+
+{
+  "milestoneIds": [1, 2]
+}
+
+# Delete a milestone. Habits/tasks linked to it are kept and unlinked
+# (milestoneId becomes null via a database trigger).
+DELETE {{baseUrl}}/v1/milestones/2
+
+### ---------------------------------------------------------------------------
+### 6. TASKS
+### ---------------------------------------------------------------------------
+
+# Create a task in the goal, optionally linked to a same-goal milestone and with
+# an optional dueDate. Expected: 201 { task }.
+POST {{baseUrl}}/v1/goals/{{goalId}}/tasks
+Content-Type: application/json
+
+{
+  "title": "Buy running shoes",
+  "dueDate": "2026-12-20",
+  "milestoneId": {{milestoneId}}
+}
+
+# Create a second task without a milestone or due date.
+POST {{baseUrl}}/v1/goals/{{goalId}}/tasks
+Content-Type: application/json
+
+{
+  "title": "Create a yearly reading list"
+}
+
+# List tasks with pagination and optional filters:
+# milestoneId, status=open|completed, due=overdue|due_today|upcoming|none,
+# limit (1-100), cursor.
+GET {{baseUrl}}/v1/goals/{{goalId}}/tasks?status=open&limit=20
+
+# Filter example: tasks due today or earlier.
+GET {{baseUrl}}/v1/goals/{{goalId}}/tasks?due=overdue
+
+# Read one task. Uses @taskId (first task created above).
+GET {{baseUrl}}/v1/tasks/{{taskId}}
+
+# Edit a task: title, dueDate, milestoneId, completed. Use null to clear.
+PATCH {{baseUrl}}/v1/tasks/{{taskId}}
+Content-Type: application/json
+
+{
+  "title": "Buy running shoes (size 43)",
+  "completed": true
+}
+
+# Create a quick throwaway task to demonstrate deletion.
+POST {{baseUrl}}/v1/goals/{{goalId}}/tasks
+Content-Type: application/json
+
+{
+  "title": "Temporary task to delete"
+}
+
+# Delete a task permanently.
+DELETE {{baseUrl}}/v1/tasks/2
+
+### ---------------------------------------------------------------------------
+### 7. HABITS, SCHEDULE VERSIONS & MONTHLY PLANS
+### ---------------------------------------------------------------------------
+
+# Create a measurable habit attached to the goal and first milestone.
+# - months: 1-12 entries; server assigns consecutive months from current diary month.
+# - schedule.unit + targetAmount = measurable habit (both or neither).
+# - effectiveFrom on creation may be in the past (here 2026-12-01).
+# Expected: 201 { habit } with schedules and months.
+POST {{baseUrl}}/v1/habits
+Content-Type: application/json
+
+{
+  "title": "Morning run",
+  "goalId": {{goalId}},
+  "milestoneId": {{milestoneId}},
+  "schedule": {
+    "effectiveFrom": "2026-12-01",
+    "timesPerWeek": 3,
+    "unit": "km",
+    "targetAmount": 5,
+    "skipsPerMonth": 2
+  },
+  "months": [
+    { "description": "Build the routine: 3 easy runs per week." },
+    { "description": "Reach 5 km on every run." },
+    { "description": "Complete a 10 km race." }
+  ]
+}
+
+# Create a yes/no habit under the hidden default goal (no goalId supplied).
+# Defaults: starts today, timesPerWeek 7, skipsPerMonth 2, not paused.
+POST {{baseUrl}}/v1/habits
+Content-Type: application/json
+
+{
+  "title": "Read before bed",
+  "months": [
+    { "description": "Read 20 pages every night." },
+    { "description": "Finish two books this month." }
+  ]
+}
+
+# List active habits (oldest first). ?includeArchived=true adds archived ones.
+GET {{baseUrl}}/v1/habits
+
+# List including archived habits and habits under archived goals.
+GET {{baseUrl}}/v1/habits?includeArchived=true
+
+# Habit detail: goal, milestone, schedule history and monthly plan.
+GET {{baseUrl}}/v1/habits/{{habitId}}
+
+# Edit habit title and/or archived flag (at least one required).
+PATCH {{baseUrl}}/v1/habits/{{habitId}}
+Content-Type: application/json
+
+{
+  "title": "Morning run (5 km)"
+}
+
+# Update a monthly plan entry: description and/or completed toggle.
+PATCH {{baseUrl}}/v1/habits/{{habitId}}/months/{{habitMonthId}}
+Content-Type: application/json
+
+{
+  "description": "Build the routine and stay consistent.",
+  "completed": true
+}
+
+# Archive the habit, then unarchive it. While archived, new check-ins and new
+# schedule versions are rejected with 409 habit_archived.
+PATCH {{baseUrl}}/v1/habits/{{habitId}}
+Content-Type: application/json
+
+{
+  "archived": true
+}
+
+PATCH {{baseUrl}}/v1/habits/{{habitId}}
+Content-Type: application/json
+
+{
+  "archived": false
+}
+
+# List all schedule versions, newest effectiveFrom first.
+GET {{baseUrl}}/v1/habits/{{habitId}}/schedules
+
+# Get the schedule version effective on a day (defaults to current diary day).
+GET {{baseUrl}}/v1/habits/{{habitId}}/schedules/effective
+
+# Same for a specific day.
+GET {{baseUrl}}/v1/habits/{{habitId}}/schedules/effective?day=2026-12-10
+
+# Append a new schedule version. effectiveFrom defaults to current diary day and
+# must be today or later. unit/targetAmount are immutable per habit, so omit them.
+POST {{baseUrl}}/v1/habits/{{habitId}}/schedules
+Content-Type: application/json
+
+{
+  "timesPerWeek": 4,
+  "skipsPerMonth": 3,
+  "paused": false
+}
+
+# Correct TODAY's schedule version in place (only today; past is read-only,
+# future versions must be added as new versions). Set @today to the current day.
+PATCH {{baseUrl}}/v1/habits/{{habitId}}/schedules/{{today}}
+Content-Type: application/json
+
+{
+  "timesPerWeek": 3,
+  "paused": false
+}
+
+# Habit progress and streaks as of the current diary day.
+# Optional ?month=YYYY-MM (defaults to current diary month).
+GET {{baseUrl}}/v1/habits/{{habitId}}/progress
+
+# Same for an explicit month.
+GET {{baseUrl}}/v1/habits/{{habitId}}/progress?month=2026-12
+
+# Month calendar with every day's state (done, skipped, missed, pending,
+# paused, future, before_start, archived) and check-in.
+GET {{baseUrl}}/v1/habits/{{habitId}}/calendar?month=2026-12
+
+### ---------------------------------------------------------------------------
+### 8. CHECK-INS
+### ---------------------------------------------------------------------------
+
+# Record today's check-in for a measurable habit: done + positive amount.
+# day defaults to the current diary day on the habit-scoped route.
+PUT {{baseUrl}}/v1/habits/{{habitId}}/check-ins
+Content-Type: application/json
+
+{
+  "status": "done",
+  "amount": 5
+}
+
+# Idempotent update of the same day: skipped with no amount.
+# (Uses one skip from the month's skip budget.)
+PUT {{baseUrl}}/v1/habits/{{habitId}}/check-ins
+Content-Type: application/json
+
+{
+  "status": "skipped"
+}
+
+# Backfill a past day with the day in the body.
+PUT {{baseUrl}}/v1/habits/{{habitId}}/check-ins
+Content-Type: application/json
+
+{
+  "day": "2026-12-20",
+  "status": "done",
+  "amount": 5.5
+}
+
+# Day-path form: authoritative path day. Read one check-in (404 if none).
+GET {{baseUrl}}/v1/check-ins/{{habitId}}/2026-12-20
+
+# Day-path upsert (same rules as above).
+PUT {{baseUrl}}/v1/check-ins/{{habitId}}/2026-12-20
+Content-Type: application/json
+
+{
+  "status": "done",
+  "amount": 6
+}
+
+# Delete a specific day's check-in.
+DELETE {{baseUrl}}/v1/check-ins/{{habitId}}/2026-12-20
+
+# List check-ins for a range (defaults to current diary month, max 366 days)
+# along with skipBudget for the month of `from`.
+GET {{baseUrl}}/v1/habits/{{habitId}}/check-ins?from=2026-12-01&to=2026-12-31
+
+# Yes/no habit check-in (no amount allowed); uses habit id 2 from the second
+# create-habit request. Adjust if your database assigned a different id.
+PUT {{baseUrl}}/v1/check-ins/2/2026-12-20
+Content-Type: application/json
+
+{
+  "status": "done"
+}
+
+# Error example: measurable habit `done` without amount -> 422 amount_required.
+PUT {{baseUrl}}/v1/check-ins/{{habitId}}/2026-12-21
+Content-Type: application/json
+
+{
+  "status": "done"
+}
+
+### ---------------------------------------------------------------------------
+### 9. TODAY VIEW
+### ---------------------------------------------------------------------------
+
+# Aggregate read model for the current diary day: expected active habits with
+# today's check-in and skip budget, due/overdue open tasks, today's journal entry,
+# and habit/milestone highlight counts.
+GET {{baseUrl}}/v1/today
+
+### ---------------------------------------------------------------------------
+### 10. JOURNAL
+### ---------------------------------------------------------------------------
+
+# Upsert today's journal entry (day defaults to current diary day).
+PUT {{baseUrl}}/v1/journal
+Content-Type: application/json
+
+{
+  "body": "Good day. Ran 5 km before work and felt strong."
+}
+
+# Upsert a past entry for a specific diary day. Blank/whitespace body deletes it.
+PUT {{baseUrl}}/v1/journal/2026-12-20
+Content-Type: application/json
+
+{
+  "body": "Backfilled entry: started reading a new book."
+}
+
+# Read one day's entry ({ entry: null } if absent).
+GET {{baseUrl}}/v1/journal/2026-12-20
+
+# Month browse: entries without bodies, oldest first. month defaults to current.
+GET {{baseUrl}}/v1/journal?month=2026-12
+
+# Delete one day's entry (404 if missing).
+DELETE {{baseUrl}}/v1/journal/2026-12-20
+
+# Error example: future journal day -> 422 journal_day_in_future.
+PUT {{baseUrl}}/v1/journal/2099-01-01
+Content-Type: application/json
+
+{
+  "body": "This is in the future."
+}
+
+### ---------------------------------------------------------------------------
+### 11. AI PLANNING ASSISTANT (proposals only, nothing is saved)
+### ---------------------------------------------------------------------------
+# Requires AI_ENABLED=true and AI_API_KEY (or Ollama). When AI_ENABLED=false,
+# every AI route returns 503 ai_disabled. Requires a non-default goal; set
+# @goalId to a goal created with POST /v1/goals (not the hidden default goal).
+
+# Suggest milestones and habits for a goal. Expected: 200 { kind, suggestions }.
+POST {{baseUrl}}/v1/ai/suggestions
+Content-Type: application/json
+
+{
+  "kind": "plan_goal",
+  "goalId": {{goalId}}
+}
+
+# Break a milestone into tasks and habits (milestone must belong to the goal).
+POST {{baseUrl}}/v1/ai/suggestions
+Content-Type: application/json
+
+{
+  "kind": "break_down_milestone",
+  "goalId": {{goalId}},
+  "milestoneId": {{milestoneId}}
+}
+
+# Suggest habits for a goal.
+POST {{baseUrl}}/v1/ai/suggestions
+Content-Type: application/json
+
+{
+  "kind": "suggest_habits",
+  "goalId": {{goalId}}
+}
+
+# Accept a suggested item by calling the normal domain endpoints above
+# (POST /v1/goals/:goalId/milestones, /v1/goals/:goalId/tasks, /v1/habits).
+# Nothing is persisted by the AI endpoint itself.
+
+### ---------------------------------------------------------------------------
+### 12. CLEANUP / TEARDOWN
+### ---------------------------------------------------------------------------
+
+# Delete a habit permanently (schedules, monthly entries and check-ins cascade).
+# Uses a throwaway habit id placeholder; adjust to test on a habit you can lose.
+DELETE {{baseUrl}}/v1/habits/2
+
+# Delete the goal permanently (cascades to its milestones, tasks, habits,
+# schedules, check-ins and monthly plans). Irreversible.
+DELETE {{baseUrl}}/v1/goals/{{goalId}}
+
+# Log out of the current session only (clears the session cookie).
+POST {{baseUrl}}/v1/auth/logout
+
+# Log out of every session for this user.
+POST {{baseUrl}}/v1/auth/logout-all
+
+# DANGER: permanently delete the signed-in account and all its data.
+# Requires the current password in the JSON body. Run this last.
+DELETE {{baseUrl}}/v1/auth/account
+Content-Type: application/json
+
+{
+  "password": "{{password}}"
+}

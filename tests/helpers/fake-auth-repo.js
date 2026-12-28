@@ -65,8 +65,17 @@ export class FakeAuthRepo {
     for (const [k, r] of this.resets) if (r.userId === id) this.resets.delete(k);
   }
 
-  async createSession({ userId, tokenHash, expiresAt }) {
-    const session = { tokenHash, userId, createdAt: new Date(), expiresAt };
+  async createSession({ userId, tokenHash, expiresAt, userAgent = null }) {
+    const now = new Date();
+    const session = {
+      id: randomUUID(),
+      tokenHash,
+      userId,
+      createdAt: now,
+      lastUsedAt: now,
+      expiresAt,
+      userAgent,
+    };
     this.sessions.set(tokenHash, session);
     return session;
   }
@@ -78,6 +87,34 @@ export class FakeAuthRepo {
     if (!user) return null;
     const { passwordHash: _omit, ...safeUser } = user;
     return { ...session, user: { ...safeUser } };
+  }
+
+  async touchSession(tokenHash, now = new Date()) {
+    const session = this.sessions.get(tokenHash);
+    if (!session) return false;
+    if (session.lastUsedAt && now - session.lastUsedAt < 5 * 60 * 1000) return false;
+    session.lastUsedAt = now;
+    return true;
+  }
+
+  async listSessions(userId, now = new Date()) {
+    return [...this.sessions.values()]
+      .filter((s) => s.userId === userId && s.expiresAt > now)
+      .sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+  }
+
+  async deleteSessionById(userId, sessionId) {
+    for (const [tokenHash, session] of this.sessions) {
+      if (session.userId === userId && session.id === sessionId) {
+        this.sessions.delete(tokenHash);
+        return { count: 1 };
+      }
+    }
+    return { count: 0 };
+  }
+
+  withUser(userId, fn) {
+    return fn();
   }
 
   async deleteSession(tokenHash) {

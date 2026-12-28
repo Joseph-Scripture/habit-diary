@@ -30,8 +30,12 @@ function mapSessionRow(row) {
   if (!row) return null;
   return {
     tokenHash: row.token_hash,
+    id: row.id,
     userId: row.user_id,
+    createdAt: row.created_at,
     expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
+    userAgent: row.user_agent ?? null,
     user: {
       id: row.user_id,
       email: row.email,
@@ -115,20 +119,49 @@ export class AuthRepository {
 
   // ── Sessions ─────────────────────────────────────────────────────────────
 
-  createSession({ userId, tokenHash, expiresAt }) {
+  createSession({ userId, tokenHash, expiresAt, userAgent = null }) {
     return runWithUserContext(this.db, userId, () =>
-      this.db.session.create({ data: { userId, tokenHash, expiresAt } }),
+      this.db.session.create({
+        data: {
+          userId,
+          tokenHash,
+          expiresAt,
+          userAgent: userAgent ? String(userAgent).trim().slice(0, 512) || null : null,
+        },
+      }),
     );
   }
 
   // Pre-auth token lookup via SECURITY DEFINER; never selects passwordHash.
   async findSession(tokenHash) {
     const rows = await this.db.$queryRaw`
-      SELECT token_hash, user_id, expires_at, email, name, timezone, locale,
-             user_created_at, user_updated_at
+      SELECT token_hash, id, user_id, created_at, expires_at, last_used_at, user_agent,
+             email, name, timezone, locale, user_created_at, user_updated_at
       FROM auth_find_session(${tokenHash})
     `;
     return mapSessionRow(rows[0]);
+  }
+
+  async touchSession(tokenHash, now = new Date()) {
+    const rows = await this.db.$queryRaw`
+      SELECT auth_touch_session(${tokenHash}, ${now}) AS touched
+    `;
+    return rows[0]?.touched === true;
+  }
+
+  listSessions(userId, now = new Date()) {
+    return runWithUserContext(this.db, userId, () =>
+      this.db.session.findMany({
+        where: { userId, expiresAt: { gt: now } },
+        orderBy: [{ lastUsedAt: "desc" }, { createdAt: "desc" }],
+      }),
+    );
+  }
+
+  deleteSessionById(userId, sessionId) {
+    return runWithUserContext(this.db, userId, () =>
+      this.db.session.deleteMany({ where: { id: sessionId, userId } }),
+    );
   }
 
   // Logout may run before/after context is established; delete by token hash
