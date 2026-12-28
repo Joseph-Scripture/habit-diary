@@ -739,6 +739,7 @@ test("CSRF guard blocks cross-origin writes and CORS always varies on Origin", a
   assert.equal(allowed.res.status, 401);
   assert.equal(allowed.res.headers.get("access-control-allow-origin"), ORIGIN);
   assert.equal(allowed.res.headers.get("access-control-allow-credentials"), "true");
+  assert.match(allowed.res.headers.get("access-control-expose-headers"), /Content-Disposition/i);
 
   const preflight = await request(app.base, "/v1/auth/login", {
     method: "OPTIONS",

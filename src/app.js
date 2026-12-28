@@ -206,7 +206,7 @@ export function createApp({
     if (origin && allowedOrigins.has(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Access-Control-Allow-Credentials", "true");
-      res.setHeader("Access-Control-Expose-Headers", "x-request-id");
+      res.setHeader("Access-Control-Expose-Headers", "x-request-id, Content-Disposition");
     }
 
     if (req.method === "OPTIONS") {
