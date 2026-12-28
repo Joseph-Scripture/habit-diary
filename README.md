@@ -80,6 +80,68 @@ restricted role.
 `200 {"status":"ok","database":"up"}`, or `503` with a `Retry-After` header and
 the standard error envelope if PostgreSQL is unreachable.
 
+## Deploying on Render (free services)
+
+This repository includes a `render.yaml` Blueprint for a free Render **web
+service** (`habit-diary-api`) running the API. The React frontend lives in its
+own repository and has a matching `render.yaml` for a free Render **static
+site** that proxies `/v1/*` to this API, keeping session cookies first-party.
+
+1. Push both repositories to GitHub and import each `render.yaml` as a Render
+   Blueprint (or create the services manually with the same build/start
+   commands).
+2. For the backend, set these required production variables in Render:
+
+   | Variable | Value |
+   | --- | --- |
+   | `NODE_ENV` | `production` |
+   | `TRUST_PROXY` | `1` (Render's edge proxy sends `X-Forwarded-For`) |
+   | `DOCS_ENABLED` | `false` |
+   | `DATABASE_URL` | Owner/direct PostgreSQL URL (Prisma migrations run in the build) |
+   | `DATABASE_URL_POOLED` | Restricted non-owner `NOBYPASSRLS` role, ideally the Neon pooler URL |
+   | `CORS_ORIGINS` | Exact frontend origin, e.g. `https://habit-diary-web.onrender.com` |
+   | `APP_URL` | Same frontend origin (used in password-reset links) |
+   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Real SMTP provider so password-reset emails are delivered |
+   | `PUSH_ENABLED`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | `true` + a fresh production VAPID pair from `npx web-push generate-vapid-keys` |
+   | `AI_ENABLED`, `AI_API_KEY`, `AI_PROVIDER`, `AI_MODEL` | Optional AI assistant settings (for example Groq) |
+
+   Keep `CORS_ORIGINS` and `APP_URL` exact (scheme + host, no trailing slash).
+   Even though the frontend proxies `/v1/*` same-origin in the browser, the API
+   still receives the frontend `Origin` header on writes and validates it
+   against `CORS_ORIGINS` for CSRF protection.
+3. Prefer the existing Neon database over a free Render Postgres instance
+   (Render's free Postgres has a limited lifetime). The backend build runs
+   `npm run db:deploy` to apply pending migrations. If you create a new database
+   or restricted runtime role, also run:
+
+   ```bash
+   psql "$DATABASE_URL" -v app_role=habit_diary_app -f scripts/setup-rls-role.sql
+   ```
+
+   Re-run that after any migration that adds tables. Confirm `GET /healthz` on
+   the backend URL returns `{"status":"ok","database":"up"}`.
+4. Deploy the frontend static site with its `render.yaml`: build
+   `npm ci --include=dev && npm run build`, publish `./dist`, and set
+   `VITE_API_BASE_URL=/` at build time. Its rewrite rule must point `/v1/*` to
+   the real backend URL (replace `https://habit-diary-api.onrender.com` if
+   Render assigned a different hostname). The static site serves `/sw.js`
+   directly with `Cache-Control: no-cache` and falls back to `/index.html` for
+   client-side routes.
+5. Verify from the frontend origin: sign in (the `__Host-session_token` cookie
+   should be set on the frontend host), check `GET /v1/notifications` returns
+   `pushEnabled: true` with the VAPID public key, and enable browser
+   notifications in Settings.
+
+**Important free-plan limitation:** a Render free web service spins down after
+about 15 minutes without inbound traffic, which also stops the in-process
+reminder dispatcher and retention timer. To receive scheduled Web Push
+reminders reliably, keep the backend awake with an external uptime monitor
+pinging `https://<backend>.onrender.com/healthz` every 10 minutes (one free
+service fits within Render's 750 free instance hours per month), or use an
+always-on paid instance. The first request after a spin-down can take about a
+minute. Also remember that changing VAPID keys invalidates existing browser
+subscriptions.
+
 ## Scripts
 
 | Script | Description |

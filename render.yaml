@@ -1,0 +1,75 @@
+# Render Blueprint for the Habit Diary API (free Node web service).
+# Import this repository in Render (New > Blueprint), then fill every value
+# marked `sync: false`. Never commit secrets to this file.
+#
+# Pair this with the frontend's render.yaml. The frontend proxies /v1/* to this
+# service so browser session cookies remain first-party on the frontend origin.
+services:
+  - type: web
+    name: habit-diary-api
+    runtime: node
+    plan: free
+    # Match the Neon region (the local database is in us-east-2 / Ohio).
+    region: ohio
+    branch: main
+    autoDeployTrigger: commit
+    # Prisma is a devDependency, so include dev packages even though
+    # NODE_ENV=production. db:deploy applies pending migrations using
+    # DATABASE_URL (the owner/migration connection).
+    buildCommand: npm ci --include=dev && npm run db:deploy
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Render terminates TLS and forwards the client IP in X-Forwarded-For.
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DOCS_ENABLED
+        value: "false"
+      # Owner/direct PostgreSQL connection used for migrations in the build.
+      - key: DATABASE_URL
+        sync: false
+      # Restricted non-owner NOBYPASSRLS role, ideally the Neon pooler URL.
+      - key: DATABASE_URL_POOLED
+        sync: false
+      # Exact frontend origin, e.g. https://habit-diary-web.onrender.com.
+      # Keep this even with the frontend's /v1/* rewrite: browsers send their
+      # Origin header on writes and the API's CSRF guard checks this allow-list.
+      - key: CORS_ORIGINS
+        sync: false
+      # Public frontend URL used in password-reset email links.
+      - key: APP_URL
+        sync: false
+      # Required in production by src/config/env.js.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      # Optional: add these in the Render dashboard (or uncomment before the
+      # first Blueprint sync) to enable AI suggestions.
+      # - key: AI_ENABLED
+      #   value: "true"
+      # - key: AI_API_KEY
+      #   sync: false
+      # - key: AI_PROVIDER
+      #   value: groq
+      # - key: AI_MODEL
+      #   value: openai/gpt-oss-20b
+      #
+      # Optional: generate a production VAPID pair with
+      # `npx web-push generate-vapid-keys`, add the values, and enable Web Push.
+      # - key: PUSH_ENABLED
+      #   value: "true"
+      # - key: VAPID_PUBLIC_KEY
+      #   sync: false
+      # - key: VAPID_PRIVATE_KEY
+      #   sync: false
+      # - key: VAPID_SUBJECT
+      #   value: mailto:you@your-domain
