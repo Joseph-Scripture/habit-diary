@@ -3,7 +3,7 @@ import { ExportController } from "../../controllers/export.controller.js";
 import { authenticate } from "../../middlewares/authenticate.js";
 import { validate, exportDataRules } from "../../middlewares/validate.js";
 
-export function createExportRouter(exportService) {
+export function createExportRouter(exportService, limiters) {
   const router = Router();
   const ctrl = new ExportController(exportService);
 
@@ -48,7 +48,7 @@ export function createExportRouter(exportService) {
    *       429:
    *         $ref: '#/components/responses/RateLimited'
    */
-  router.get("/", validate(...exportDataRules), ctrl.download);
+  router.get("/", limiters.export, validate(...exportDataRules), ctrl.download);
 
   return router;
 }

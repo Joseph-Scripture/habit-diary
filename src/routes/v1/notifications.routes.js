@@ -3,7 +3,7 @@ import { NotificationController } from "../../controllers/notification.controlle
 import { authenticate } from "../../middlewares/authenticate.js";
 import { validate, pushSubscriptionIdRules } from "../../middlewares/validate.js";
 
-export function createNotificationsRouter(notificationService) {
+export function createNotificationsRouter(notificationService, limiters) {
   const router = Router();
   const ctrl = new NotificationController(notificationService);
 
@@ -58,7 +58,7 @@ export function createNotificationsRouter(notificationService) {
    *       429:
    *         $ref: '#/components/responses/RateLimited'
    */
-  router.patch("/preferences", ctrl.updatePreferences);
+  router.patch("/preferences", limiters.notifications, ctrl.updatePreferences);
 
   /**
    * @openapi
@@ -103,7 +103,7 @@ export function createNotificationsRouter(notificationService) {
    *       429:
    *         $ref: '#/components/responses/RateLimited'
    */
-  router.post("/subscriptions", ctrl.subscribe);
+  router.post("/subscriptions", limiters.pushSubscriptions, ctrl.subscribe);
 
   /**
    * @openapi
@@ -129,7 +129,7 @@ export function createNotificationsRouter(notificationService) {
    *       429:
    *         $ref: '#/components/responses/RateLimited'
    */
-  router.delete("/subscriptions/:id", validate(...pushSubscriptionIdRules), ctrl.unsubscribe);
+  router.delete("/subscriptions/:id", limiters.notifications, validate(...pushSubscriptionIdRules), ctrl.unsubscribe);
 
   return router;
 }

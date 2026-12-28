@@ -1,6 +1,21 @@
 import { AppError } from "../lib/app-error.js";
 import { hashToken } from "../lib/crypto.js";
 import { isSecureRequest, readSessionToken, clearSessionCookie } from "../lib/session-cookie.js";
+import { isWriteMethod } from "./rate-limit.js";
+
+function applyAccountLimiters(req, res, next) {
+  const limiters = req.app.locals.limiters;
+  if (!limiters) return next();
+
+  if (!isWriteMethod(req.method)) {
+    return limiters.authenticated(req, res, next);
+  }
+
+  return limiters.authenticated(req, res, (err) => {
+    if (err) return next(err);
+    return limiters.authenticatedWrite(req, res, next);
+  });
+}
 
 export async function authenticate(req, res, next) {
   try {
@@ -21,7 +36,7 @@ export async function authenticate(req, res, next) {
     req.user = session.user;
     req.sessionId = session.id;
     req.sessionTokenHash = hashToken(rawToken);
-    next();
+    applyAccountLimiters(req, res, next);
   } catch (err) {
     next(err);
   }

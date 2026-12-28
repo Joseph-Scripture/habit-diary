@@ -162,7 +162,8 @@ export function createApp({
   app.locals.aiService = aiService;
   app.locals.notificationService = notificationService; // used by the push dispatcher timer
 
-  const limiters = createRateLimiters();
+  const limiters = createRateLimiters(env);
+  app.locals.limiters = limiters; // used by authenticate middleware
   const allowedOrigins = new Set(corsOrigins || env.CORS_ORIGINS || []);
 
   // ── Global middleware ─────────────────────────────────────────────────────
@@ -206,7 +207,10 @@ export function createApp({
     if (origin && allowedOrigins.has(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Access-Control-Allow-Credentials", "true");
-      res.setHeader("Access-Control-Expose-Headers", "x-request-id, Content-Disposition");
+      res.setHeader(
+        "Access-Control-Expose-Headers",
+        "x-request-id, Content-Disposition, Retry-After, RateLimit, RateLimit-Policy",
+      );
     }
 
     if (req.method === "OPTIONS") {
@@ -220,6 +224,28 @@ export function createApp({
     }
     next();
   });
+
+  // Rate limiting runs before body parsing/CSRF so abusive traffic is rejected
+  // cheaply. The global limiter covers every route, including docs, health
+  // checks and unknown paths; AI routes get extra edge guards before auth and
+  // per-account guards inside the router after validation.
+  app.use(limiters.global);
+  app.use("/v1", limiters.api);
+  app.use(
+    "/v1/ai",
+    limiters.aiGlobalMinute,
+    limiters.aiGlobalDay,
+    limiters.aiIpMinute,
+    limiters.aiIpDay,
+  );
+  if (env.DOCS_ENABLED !== false) {
+    app.use((req, res, next) => {
+      if (req.path === "/docs.json" || req.path === "/docs" || req.path.startsWith("/docs/")) {
+        return limiters.docs(req, res, next);
+      }
+      return next();
+    });
+  }
 
   // CSRF: reject cross-origin state-changing requests (Origin/Referer/Sec-Fetch-Site).
   app.use(createSameOriginGuard({ allowedOrigins: [...allowedOrigins] }));
@@ -240,8 +266,14 @@ export function createApp({
     next();
   });
 
-  // Body + cookies
-  app.use(express.json({ limit: "1mb" }));
+  // Body + cookies. AI request bodies only carry a kind and two numeric ids,
+  // so they get a much smaller cap than the general 1 MB JSON limit.
+  const jsonParser = express.json({ limit: "1mb" });
+  const aiJsonParser = express.json({ limit: "16kb" });
+  app.use((req, res, next) => {
+    const isAi = req.path === "/v1/ai" || req.path.startsWith("/v1/ai/");
+    return (isAi ? aiJsonParser : jsonParser)(req, res, next);
+  });
   app.use(cookieParser());
 
   // Access logging
@@ -290,7 +322,6 @@ export function createApp({
   app.get("/healthz", limiters.health, healthController.check);
   app.use(
     "/v1",
-    limiters.api,
     createV1Router({
       authService,
       profileService,

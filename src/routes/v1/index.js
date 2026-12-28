@@ -33,7 +33,7 @@ export function createV1Router({
 
   router.use("/auth", createAuthRouter(authService, limiters));
   router.use("/me/sessions", createSessionsRouter(authService));
-  router.use("/me/export", createExportRouter(exportService));
+  router.use("/me/export", createExportRouter(exportService, limiters));
   router.use("/me", createMeRouter(profileService));
   router.use("/habits", createHabitsRouter(habitService));
   router.use("/check-ins", createCheckInsRouter(habitService));
@@ -42,8 +42,8 @@ export function createV1Router({
   router.use("/goals", createGoalsRouter(goalService, milestoneService, taskService));
   router.use("/milestones", createMilestonesRouter(milestoneService));
   router.use("/tasks", createTasksRouter(taskService));
-  router.use("/ai", createAiRouter(aiService));
-  router.use("/notifications", createNotificationsRouter(notificationService));
+  router.use("/ai", createAiRouter(aiService, limiters));
+  router.use("/notifications", createNotificationsRouter(notificationService, limiters));
   router.use("/insights", createInsightsRouter(analyticsService));
 
   return router;

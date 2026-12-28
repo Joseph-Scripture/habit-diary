@@ -16,7 +16,7 @@ const definition = {
       "### Authentication",
       "Cookie-based sessions. **Register a new account** creates an active account immediately (no email verification), then call **Sign in and start a session** with *Try it out* — the browser stores the `HttpOnly` session cookie automatically and sends it on subsequent requests. In production the cookie is named `__Host-session_token` and requires HTTPS.",
       "",
-      "State-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) with an `Origin`/`Referer` outside the configured CORS allow-list are rejected with `403 csrf_failed`. Authentication endpoints are rate limited (`429 rate_limited` with `Retry-After`).",
+      "State-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) with an `Origin`/`Referer` outside the configured CORS allow-list are rejected with `403 csrf_failed`. Every endpoint is rate limited (`429 rate_limited` with `Retry-After`); AI routes add stricter per-user, per-IP and global limits (`429 ai_rate_limited` with `Retry-After`).",
       "",
       "### Error format",
       "All errors use `{ \"error\": { \"code\", \"message\", \"details\"? } }`.",

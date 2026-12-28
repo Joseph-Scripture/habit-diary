@@ -157,6 +157,14 @@ export function loadEnv() {
   const aiPriceOutputPerMillion = readNumber("AI_PRICE_OUTPUT_PER_MILLION", 0, { min: 0 });
   const aiMaxInputChars = readInt("AI_MAX_INPUT_CHARS", 4000, { min: 100, max: 100_000 });
   const aiMaxOutputTokens = readInt("AI_MAX_OUTPUT_TOKENS", 1024, { min: 64, max: 8192 });
+  // In-memory HTTP edge limits layered on top of the persisted per-user quotas
+  // above (complements AiService's minute/day caps and global spend guard).
+  const aiHttpGlobalLimitPerMinute = readInt("AI_HTTP_GLOBAL_LIMIT_PER_MINUTE", 60, { min: 1, max: 1_000_000 });
+  const aiHttpGlobalLimitPerDay = readInt("AI_HTTP_GLOBAL_LIMIT_PER_DAY", 300, { min: 1, max: 1_000_000 });
+  const aiHttpIpLimitPerMinute = readInt("AI_HTTP_IP_LIMIT_PER_MINUTE", 20, { min: 1, max: 1_000_000 });
+  const aiHttpIpLimitPerDay = readInt("AI_HTTP_IP_LIMIT_PER_DAY", 100, { min: 1, max: 1_000_000 });
+  const aiHttpUserLimitPerMinute = readInt("AI_HTTP_USER_LIMIT_PER_MINUTE", 12, { min: 1, max: 1_000_000 });
+  const aiHttpUserLimitPerDay = readInt("AI_HTTP_USER_LIMIT_PER_DAY", 30, { min: 1, max: 1_000_000 });
 
   // ── Web Push notifications (optional; disabled by default) ────────────────
   const pushEnabled = parseBool("PUSH_ENABLED", false);
@@ -220,6 +228,12 @@ export function loadEnv() {
     AI_PRICE_OUTPUT_PER_MILLION: aiPriceOutputPerMillion,
     AI_MAX_INPUT_CHARS: aiMaxInputChars,
     AI_MAX_OUTPUT_TOKENS: aiMaxOutputTokens,
+    AI_HTTP_GLOBAL_LIMIT_PER_MINUTE: aiHttpGlobalLimitPerMinute,
+    AI_HTTP_GLOBAL_LIMIT_PER_DAY: aiHttpGlobalLimitPerDay,
+    AI_HTTP_IP_LIMIT_PER_MINUTE: aiHttpIpLimitPerMinute,
+    AI_HTTP_IP_LIMIT_PER_DAY: aiHttpIpLimitPerDay,
+    AI_HTTP_USER_LIMIT_PER_MINUTE: aiHttpUserLimitPerMinute,
+    AI_HTTP_USER_LIMIT_PER_DAY: aiHttpUserLimitPerDay,
     CORS_ORIGINS: corsOrigins,
     PUSH_ENABLED: pushEnabled,
     VAPID_PUBLIC_KEY: vapidPublicKey,

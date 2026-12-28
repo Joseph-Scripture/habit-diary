@@ -290,7 +290,7 @@ export function createAuthRouter(authService, limiters) {
    *       429:
    *         $ref: '#/components/responses/RateLimited'
    */
-  router.delete("/account", authenticate, validate(...deleteAccountRules), ctrl.deleteAccount);
+  router.delete("/account", authenticate, limiters.accountDelete, validate(...deleteAccountRules), ctrl.deleteAccount);
 
   return router;
 }

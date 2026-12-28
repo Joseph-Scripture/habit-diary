@@ -188,6 +188,12 @@ issues (values are never printed). `.env` is git-ignored.
 | `AI_TIMEOUT_MS` | `30000` | Whole-call timeout (1000–120000), including the single retry |
 | `AI_USER_LIMIT_PER_MINUTE` | `5` | Per-user requests per rolling 60 s counted from `ai_requests`; over-limit → `429 ai_rate_limited` with `Retry-After` |
 | `AI_USER_LIMIT_PER_DAY` | `20` | Per-user requests per rolling 24 h; over-limit → `429 ai_rate_limited` with `Retry-After` |
+| `AI_HTTP_GLOBAL_LIMIT_PER_MINUTE` | `60` | In-memory global AI HTTP burst ceiling per minute; over-limit → `429 ai_rate_limited` with `Retry-After` |
+| `AI_HTTP_GLOBAL_LIMIT_PER_DAY` | `300` | In-memory global AI HTTP ceiling per 24 h |
+| `AI_HTTP_IP_LIMIT_PER_MINUTE` | `20` | In-memory per-IP AI HTTP ceiling per minute (applied before auth) |
+| `AI_HTTP_IP_LIMIT_PER_DAY` | `100` | In-memory per-IP AI HTTP ceiling per 24 h |
+| `AI_HTTP_USER_LIMIT_PER_MINUTE` | `12` | In-memory per-account AI HTTP ceiling per minute (after auth + validation) |
+| `AI_HTTP_USER_LIMIT_PER_DAY` | `30` | In-memory per-account AI HTTP ceiling per 24 h |
 | `AI_DAILY_BUDGET_USD` | `1` | Global daily spend hard cap (UTC day) from `ai_requests.cost_usd`; at the cap calls return `503 ai_unavailable` |
 | `AI_MONTHLY_BUDGET_USD` | `10` | Global monthly spend hard cap (UTC month) |
 | `AI_PRICE_INPUT_PER_MILLION` | `0` | USD per million input tokens used to compute `cost_usd` (free tiers are 0; set real prices on a paid tier) |
@@ -389,7 +395,8 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
 
 - JSON request/response; UTF-8. Only `Content-Type: application/json` is
   accepted for requests with a body (otherwise `415 unsupported_media_type`).
-  Malformed JSON → `400 invalid_json`; body over 1 MB → `413 payload_too_large`.
+  Malformed JSON → `400 invalid_json`; body over 1 MB (over 16 KB for
+  `/v1/ai/*`) → `413 payload_too_large`.
 - Error envelope: `{ "error": { "code", "message", "details"? } }`.
   `422 validation_error` carries `details.fieldErrors`.
 - `x-request-id` is accepted (validated, max 128 chars) or generated, echoed on
@@ -408,18 +415,39 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
   `403 csrf_failed` when `Origin` (or `Referer`) is neither this server nor an
   allowed CORS origin, or when `Sec-Fetch-Site` reports a cross-site request.
   Requests from non-browser clients (no origin headers) pass.
-- Rate limiting (`express-rate-limit`) returns `429 rate_limited` with
-  `Retry-After`:
+- Rate limiting uses the standard `express-rate-limit` middleware (npm
+  package; note that the unrelated `rate-limit` npm package is a legacy
+  function queue, not HTTP request limiting middleware). Every endpoint is
+  covered; limits return `429 rate_limited` with a JSON error envelope,
+  `Retry-After`, and `RateLimit-*` headers. AI routes return
+  `429 ai_rate_limited` with `details.window` (`"minute"`/`"day"`).
 
   | Scope | Limit |
   | --- | --- |
-  | `/v1` per IP | 300 / 15 min |
+  | Global fallback per IP (all routes, docs, health, unknown paths) | 600 / 15 min |
+  | Swagger docs (`/docs`, `/docs.json`) per IP | 60 / min |
+  | `/v1` per IP (all endpoints) | 300 / 15 min |
+  | Authenticated account per user (all reads/writes) | 300 / 15 min |
+  | Authenticated writes per user (`POST`/`PUT`/`PATCH`/`DELETE`) | 120 / 15 min |
   | `/v1/auth` per IP (aggregate) | 30 / 15 min |
   | Login, per IP + email (failed attempts only) | 10 / 15 min |
   | Register per IP | 10 / hour |
   | Forgot password per IP | 5 / 15 min |
   | Reset password per IP | 10 / 15 min |
+  | Account deletion per user | 5 / hour |
+  | Account export per user | 10 / hour |
+  | Notification preferences / unsubscribe per user | 60 / 15 min |
+  | Push subscription create per user | 30 / hour |
   | `/healthz` per IP | 120 / min |
+  | AI per IP (before auth) | 20 / min, 100 / 24 h |
+  | AI per user (after auth + validation) | 12 / min, 30 / 24 h |
+  | AI global (all users) | 60 / min, 300 / 24 h |
+  | AI persisted per-user quota / spend caps | see AI section below |
+
+  Edge limiters run before body parsing wherever possible, and AI routes use
+  a 16 KB JSON body cap. The AI HTTP limiters complement—not replace—the
+  persisted `ai_requests` quotas, one-in-flight guard, spend caps, timeout,
+  retry and schema validation in `AiService`.
 
 ## Auth API (`/v1/auth`)
 
@@ -945,6 +973,12 @@ Rules and failure handling:
   `AI_USER_LIMIT_PER_MINUTE` / `AI_USER_LIMIT_PER_DAY`. Over-limit →
   `429 ai_rate_limited` with `Retry-After` and `details.window`
   (`"minute"`/`"day"`).
+- **HTTP edge guardrails.** Before auth, `/v1/ai/*` is capped per IP (default
+  20/min and 100/day) and globally (60/min and 300/day); after auth and body
+  validation, per-account caps (12/min and 30/day) stop authenticated bursts.
+  All are configurable via the `AI_HTTP_*` variables and share the
+  `429 ai_rate_limited` shape. AI request bodies are capped at 16 KB, and the
+  provider prompt is truncated to `AI_MAX_INPUT_CHARS`.
 - **One in-flight request per user (BR-A7).** A concurrent request returns
   `409 ai_request_in_progress`.
 - **Global cost guard (FR-AI-04).** Daily and monthly spend (UTC windows) is
@@ -1140,8 +1174,11 @@ in the past, AI caps/retention, and validation of user input lengths.
   against the diary day, default ordering, opaque cursor pagination and cascade
   deletes), `appDay()` 03:00/DST boundary tests, `express-validator`
   sanitization, malformed JSON / oversized body / wrong content type mapping,
-  CSRF and CORS behaviour, production `__Host-` cookie + HSTS, and login rate
-  limiting. No `.env`, database or SMTP is needed. It also asserts that every mounted route appears
+  CSRF and CORS behaviour, production `__Host-` cookie + HSTS, comprehensive
+  rate limiting across every endpoint (global, docs, `/v1`, auth, account
+  reads/writes, export, notifications, AI per-user/per-IP/global minute/day
+  caps, `429` envelope + `Retry-After`, 16 KB AI body cap). No `.env`,
+  database or SMTP is needed. It also asserts that every mounted route appears
   in `/docs.json` with a summary, description, operation id, tag and responses,
   that `/docs` serves Swagger UI with its bundle reachable, and that
   `DOCS_ENABLED=false` disables both docs routes.

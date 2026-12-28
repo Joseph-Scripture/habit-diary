@@ -3,7 +3,7 @@ import { AiController } from "../../controllers/ai.controller.js";
 import { authenticate } from "../../middlewares/authenticate.js";
 import { validate, suggestAiRules } from "../../middlewares/validate.js";
 
-export function createAiRouter(aiService) {
+export function createAiRouter(aiService, limiters) {
   const router = Router();
   const ctrl = new AiController(aiService);
 
@@ -22,10 +22,12 @@ export function createAiRouter(aiService) {
    *       endpoints. Only the chosen kind's minimal context is sent (goal title,
    *       description and year, plus milestone fields for `break_down_milestone`); email,
    *       name, journal bodies and check-in details are never transmitted. Per-user
-   *       limits (5 per minute, 20 per rolling 24 hours by default) return `429` with
-   *       `Retry-After`; the kill switch, global spend cap or a provider outage return
-   *       `503` with a clear message. Model output is schema-validated, length-capped and
-   *       treated as untrusted text (`502 ai_invalid_output` when unusable).
+   *       limits (5 per minute, 20 per rolling 24 hours by default) and stricter HTTP
+   *       edge limits (per user, per IP and global per minute/day) return `429
+   *       ai_rate_limited` with `Retry-After`; the kill switch, global spend cap or a
+   *       provider outage return `503` with a clear message. Model output is
+   *       schema-validated, length-capped and treated as untrusted text (`502
+   *       ai_invalid_output` when unusable).
    *     operationId: requestAiSuggestions
    *     security:
    *       - sessionCookie: []
@@ -110,7 +112,13 @@ export function createAiRouter(aiService) {
    *             example:
    *               error: { code: ai_disabled, message: AI suggestions are currently unavailable. }
    */
-  router.post("/suggestions", validate(...suggestAiRules), ctrl.suggest);
+  router.post(
+    "/suggestions",
+    validate(...suggestAiRules),
+    limiters.aiUserMinute,
+    limiters.aiUserDay,
+    ctrl.suggest,
+  );
 
   return router;
 }
