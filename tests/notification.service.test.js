@@ -51,8 +51,32 @@ async function setup() {
       };
     },
   };
-  const service = new NotificationService(repo, authRepo, todayService, sender, PUSH_ENV);
-  return { authRepo, user, session, repo, sender, sent, service, setPending: (n) => { pending = n; } };
+  const mailer = createFakeMailer();
+  const service = new NotificationService(repo, authRepo, todayService, sender, PUSH_ENV, { mailer });
+  return {
+    authRepo,
+    user,
+    session,
+    repo,
+    sender,
+    sent,
+    mailer,
+    service,
+    setPending: (n) => { pending = n; },
+  };
+}
+
+function dueEmail(overrides = {}) {
+  return {
+    userId: overrides.userId,
+    email: overrides.email || "alice@example.com",
+    name: overrides.name ?? "Alice",
+    locale: overrides.locale || "en",
+    timezone: "Africa/Douala",
+    kind: overrides.kind || "daily_reminder",
+    periodKey: overrides.periodKey || "2026-12-28",
+    scheduledFor: new Date("2026-12-28T08:00:00.000Z"),
+  };
 }
 
 function dueDaily(overrides = {}) {
@@ -166,7 +190,15 @@ test("NotificationService returns 503 subscribe / disabled state when push is di
     }),
     (err) => err.statusCode === 503 && err.code === "push_disabled",
   );
-  assert.deepEqual(await service.dispatchDue(new Date()), { sent: 0, failed: 0, removed: 0, skipped: 0 });
+  assert.deepEqual(await service.dispatchDue(new Date()), {
+    sent: 0,
+    failed: 0,
+    removed: 0,
+    skipped: 0,
+    emailsSent: 0,
+    emailsFailed: 0,
+    emailsSkipped: 0,
+  });
 });
 
 test("dispatchDue sends once per period, removes gone subscriptions and retries transient failures", async () => {
@@ -231,8 +263,112 @@ test("dispatchDue skips daily reminder when nothing is pending today", async () 
   setPending(0);
 
   const stats = await service.dispatchDue(new Date("2026-12-28T08:00:00.000Z"));
-  assert.deepEqual(stats, { sent: 0, failed: 0, removed: 0, skipped: 1 });
+  assert.deepEqual(stats, {
+    sent: 0,
+    failed: 0,
+    removed: 0,
+    skipped: 1,
+    emailsSent: 0,
+    emailsFailed: 0,
+    emailsSkipped: 0,
+  });
   assert.equal(sent.length, 0);
+});
+
+test("dispatchDue sends reminder emails even when push is disabled, dedupes and retries failures", async () => {
+  const { user, repo, mailer, service, setPending } = await setup();
+  const emailService = new NotificationService(
+    repo,
+    { withUser: (_id, fn) => fn() },
+    service.todayService,
+    null,
+    { ...PUSH_ENV, PUSH_ENABLED: false },
+    { mailer },
+  );
+  repo.dueEmailReminders = [dueEmail({ userId: user.id })];
+  setPending(3);
+
+  const first = await emailService.dispatchDue(new Date("2026-12-28T08:00:00.000Z"));
+  assert.equal(first.emailsSent, 1);
+  assert.equal(first.emailsFailed, 0);
+  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent[0].type, "daily_reminder_email");
+  assert.equal(mailer.sent[0].to, "alice@example.com");
+  assert.equal(mailer.sent[0].pending, 3);
+  assert.equal(mailer.sent[0].locale, "en");
+  assert.equal(repo.purgedEmailBefore.length, 1);
+
+  // Same period is deduplicated.
+  const repeat = await emailService.dispatchDue(new Date("2026-12-28T08:00:30.000Z"));
+  assert.equal(repeat.emailsSent, 0);
+  assert.equal(mailer.sent.length, 1);
+
+  // Weekly review is localized and sent independently.
+  repo.dueEmailReminders = [
+    dueEmail({ userId: user.id, kind: "weekly_review", periodKey: "2026-W53", locale: "fr" }),
+  ];
+  const weekly = await emailService.dispatchDue(new Date("2026-12-28T08:01:00.000Z"));
+  assert.equal(weekly.emailsSent, 1);
+  assert.equal(mailer.sent.at(-1).type, "weekly_review_email");
+  assert.equal(mailer.sent.at(-1).locale, "fr");
+
+  // Failed delivery releases the claim so the next scan can retry.
+  repo.dueEmailReminders = [
+    dueEmail({ userId: user.id, kind: "daily_reminder", periodKey: "2026-12-29" }),
+  ];
+  const originalSend = mailer.sendDailyReminderEmail;
+  mailer.sendDailyReminderEmail = async () => { throw new Error("smtp down"); };
+  const failed = await emailService.dispatchDue(new Date("2026-12-29T08:00:00.000Z"));
+  assert.equal(failed.emailsFailed, 1);
+  assert.equal(failed.emailsSent, 0);
+  assert.equal(repo.emailDeliveries.size, 2); // prior daily + weekly remain
+  mailer.sendDailyReminderEmail = originalSend;
+  const retried = await emailService.dispatchDue(new Date("2026-12-29T08:01:00.000Z"));
+  assert.equal(retried.emailsSent, 1);
+  assert.equal(retried.emailsFailed, 0);
+});
+
+test("dispatchDue emails skip daily reminders when nothing is pending today", async () => {
+  const { user, repo, mailer, service, setPending } = await setup();
+  const emailService = new NotificationService(
+    repo,
+    { withUser: (_id, fn) => fn() },
+    service.todayService,
+    null,
+    { ...PUSH_ENV, PUSH_ENABLED: false },
+    { mailer },
+  );
+  repo.dueEmailReminders = [dueEmail({ userId: user.id })];
+  setPending(0);
+
+  const stats = await emailService.dispatchDue(new Date("2026-12-28T08:00:00.000Z"));
+  assert.equal(stats.emailsSkipped, 1);
+  assert.equal(stats.emailsSent, 0);
+  assert.equal(mailer.sent.length, 0);
+  assert.equal(repo.emailDeliveries.size, 0);
+});
+
+test("createApp wires the mailer into reminder email dispatch", async () => {
+  const authRepo = new FakeAuthRepo();
+  await authRepo.createUser({ email: "alice@example.com", name: "Alice", passwordHash: "hash" });
+  const user = await authRepo.findUserByEmail("alice@example.com");
+  const repo = new FakeNotificationRepo();
+  const mailer = createFakeMailer();
+  repo.dueEmailReminders = [dueEmail({ userId: user.id })];
+  const app = createApp({
+    db: stubDb,
+    env: { ...testEnv, PUSH_ENABLED: false },
+    corsOrigins: testEnv.CORS_ORIGINS,
+    mailer,
+    authRepository: authRepo,
+    notificationRepository: repo,
+  });
+  const today = app.locals.notificationService.todayService;
+  today.getToday = async () => ({ habits: [{ todayCheckIn: null }] });
+  const stats = await app.locals.notificationService.dispatchDue(new Date("2026-12-28T08:00:00.000Z"));
+  assert.equal(stats.emailsSent, 1);
+  assert.equal(mailer.sent[0].type, "daily_reminder_email");
+  assert.equal(mailer.sent[0].pending, 1);
 });
 
 test("notifications API: state, preferences, subscriptions, validation and push-disabled behavior", async (t) => {

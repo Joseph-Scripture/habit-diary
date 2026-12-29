@@ -31,12 +31,15 @@ REVOKE ALL ON FUNCTION ai_spend_since(timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION push_upsert_subscription(uuid, uuid, text, text, text, text, varchar) FROM PUBLIC;
 REVOKE ALL ON FUNCTION push_due_reminders(timestamptz, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION push_purge_deliveries(timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION email_due_reminders(timestamptz, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION email_purge_reminder_deliveries(timestamptz) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA public TO :"app_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   users, sessions, password_resets, goals, milestones, habits,
   habit_schedules, habit_months, check_ins, tasks, journal_entries,
-  ai_requests, notification_preferences, push_subscriptions, push_deliveries
+  ai_requests, notification_preferences, push_subscriptions, push_deliveries,
+  email_reminder_deliveries
   TO :"app_role";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"app_role";
 GRANT EXECUTE ON FUNCTION app_current_user_id() TO :"app_role";
@@ -53,6 +56,8 @@ GRANT EXECUTE ON FUNCTION ai_spend_since(timestamptz) TO :"app_role";
 GRANT EXECUTE ON FUNCTION push_upsert_subscription(uuid, uuid, text, text, text, text, varchar) TO :"app_role";
 GRANT EXECUTE ON FUNCTION push_due_reminders(timestamptz, integer) TO :"app_role";
 GRANT EXECUTE ON FUNCTION push_purge_deliveries(timestamptz) TO :"app_role";
+GRANT EXECUTE ON FUNCTION email_due_reminders(timestamptz, integer) TO :"app_role";
+GRANT EXECUTE ON FUNCTION email_purge_reminder_deliveries(timestamptz) TO :"app_role";
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"app_role";

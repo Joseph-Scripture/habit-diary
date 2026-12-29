@@ -6,12 +6,16 @@ import {
   sendEmailViaSendliberty,
 } from "../src/lib/sendliberty.js";
 import {
+  buildDailyReminderEmail,
   buildLoginNotificationEmail,
   buildPasswordResetEmail,
+  buildWeeklyReviewEmail,
   buildWelcomeEmail,
+  sendDailyReminderEmail,
   sendEmail,
   sendLoginNotificationEmail,
   sendPasswordResetEmail,
+  sendWeeklyReviewEmail,
   sendWelcomeEmail,
 } from "../src/lib/mailer.js";
 
@@ -353,4 +357,77 @@ test("welcome and login notification wrappers send through Sendliberty", async (
   assert.equal(sent[1].subject, "New sign-in to your Habit Diary account");
   assert.ok(sent[1].html.includes("TestBrowser/1.0"));
   assert.ok(sent[1].text.includes("2026-12-29 17:30 UTC"));
+});
+
+test("daily and weekly reminder emails are localized, escaped and include app links", () => {
+  const daily = buildDailyReminderEmail(
+    { APP_URL: "https://app.example.com/" },
+    { name: "Alice & Bob", pending: 1, locale: "en" },
+  );
+  assert.equal(daily.subject, "1 habit is waiting today");
+  assert.ok(daily.text.includes("Hi Alice & Bob,"));
+  assert.ok(daily.text.includes("You have 1 habit to check in today."));
+  assert.ok(daily.text.includes("https://app.example.com"));
+  assert.ok(daily.text.includes("https://app.example.com/settings"));
+  assert.ok(daily.html.includes("Hi Alice &amp; Bob,"));
+  assert.ok(daily.html.includes(">Open Habit Diary</a>"));
+  assert.ok(daily.html.includes("https://app.example.com/settings"));
+  assert.match(daily.html, /max-width:600px/);
+
+  const frenchDaily = buildDailyReminderEmail(
+    { APP_URL: "https://app.example.com" },
+    { name: "<Alice>", pending: 3, locale: "fr" },
+  );
+  assert.equal(frenchDaily.subject, "3 habitudes vous attendent aujourd’hui");
+  assert.ok(frenchDaily.text.includes("Bonjour <Alice>,"));
+  assert.ok(frenchDaily.text.includes("Vous avez 3 habitudes à valider aujourd’hui."));
+  assert.ok(frenchDaily.html.includes("Bonjour &lt;Alice&gt;,"));
+  assert.equal(frenchDaily.html.includes("<Alice>"), false);
+
+  const weekly = buildWeeklyReviewEmail(
+    { APP_URL: "https://app.example.com" },
+    { name: "Alice", locale: "en" },
+  );
+  assert.equal(weekly.subject, "Your weekly Habit Diary review");
+  assert.ok(weekly.text.includes("https://app.example.com/journal"));
+  assert.ok(weekly.html.includes(">Write in your journal</a>"));
+  assert.ok(weekly.html.includes("https://app.example.com/settings"));
+
+  const frenchWeekly = buildWeeklyReviewEmail(
+    { APP_URL: "https://app.example.com" },
+    { name: "Alice", locale: "fr" },
+  );
+  assert.equal(frenchWeekly.subject, "Votre revue hebdomadaire Habit Diary");
+  assert.ok(frenchWeekly.text.includes("Bonjour Alice,"));
+  assert.ok(frenchWeekly.text.includes("Écrire dans mon journal"));
+});
+
+test("reminder email wrappers send through Sendliberty with localized subjects", async () => {
+  const sent = [];
+  const fakeFetch = async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    return response({ body: { success: true, messageId: "reminder-ok" } });
+  };
+  await sendDailyReminderEmail({
+    env: baseEnv,
+    to: "alice@example.com",
+    name: "Alice",
+    pending: 2,
+    locale: "en",
+    fetchImpl: fakeFetch,
+  });
+  await sendWeeklyReviewEmail({
+    env: baseEnv,
+    to: "alice@example.com",
+    name: "Alice",
+    locale: "fr",
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].subject, "2 habits are waiting today");
+  assert.equal(sent[0].to, "alice@example.com");
+  assert.ok(sent[0].text.includes("You have 2 habits to check in today."));
+  assert.equal(sent[1].subject, "Votre revue hebdomadaire Habit Diary");
+  assert.ok(sent[1].html.includes("Écrire dans mon journal"));
+  assert.ok(sent[1].text.includes("http://localhost:5173/journal"));
 });

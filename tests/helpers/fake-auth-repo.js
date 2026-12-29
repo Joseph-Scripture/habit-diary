@@ -167,6 +167,8 @@ export function createFakeMailer() {
     async sendPasswordResetEmail(args) { sent.push({ type: "password_reset", ...args }); },
     async sendWelcomeEmail(args) { sent.push({ type: "welcome", ...args }); },
     async sendLoginNotificationEmail(args) { sent.push({ type: "login_notification", ...args }); },
+    async sendDailyReminderEmail(args) { sent.push({ type: "daily_reminder_email", ...args }); },
+    async sendWeeklyReviewEmail(args) { sent.push({ type: "weekly_review_email", ...args }); },
   };
 }
 

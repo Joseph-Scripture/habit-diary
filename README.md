@@ -18,7 +18,7 @@ This repository contains:
 - the **software specification** ([`docs/Habit_Diary_Software_Specification.pdf`](docs/Habit_Diary_Software_Specification.pdf)).
 
 So far authentication with session/device management, profile/preferences,
-full-account export (JSON or CSV ZIP), optional Web Push reminders, goals,
+full-account export (JSON or CSV ZIP), email reminders with optional Web Push, goals,
 milestones, tasks, habits (creation with first schedule and per-habit monthly
 plan, active listing, detail, monthly progress, archive/unarchive and
 deletion), schedule versions, check-ins, derived habit progress/streaks and a
@@ -129,13 +129,14 @@ site** that proxies `/v1/*` to this API, keeping session cookies first-party.
    client-side routes.
 5. Verify from the frontend origin: sign in (the `__Host-session_token` cookie
    should be set on the frontend host), check `GET /v1/notifications` returns
-   `pushEnabled: true` with the VAPID public key, and enable browser
-   notifications in Settings.
+   the expected `pushEnabled`/public key, and enable reminder preferences
+   (email reminders are delivered through the configured mail transport;
+   browser notifications additionally require push to be enabled).
 
 **Important free-plan limitation:** a Render free web service spins down after
 about 15 minutes without inbound traffic, which also stops the in-process
-reminder dispatcher and retention timer. To receive scheduled Web Push
-reminders reliably, keep the backend awake with an external uptime monitor
+reminder dispatcher, email reminder delivery and retention timer. To receive
+scheduled reminders reliably, keep the backend awake with an external uptime monitor
 pinging `https://<backend>.onrender.com/healthz` every 10 minutes (one free
 service fits within Render's 750 free instance hours per month), or use an
 always-on paid instance. The first request after a spin-down can take about a
@@ -149,7 +150,7 @@ subscriptions.
 | `npm run dev` | Start the API with `node --watch` |
 | `npm start` | Start the API |
 | `npm test` | Run unit + HTTP tests (`node --test tests/*.test.js`); needs no database or SMTP |
-| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 120 invariant and RLS checks |
+| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 124 invariant and RLS checks |
 | `npm run db:generate` | `prisma generate` |
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:deploy` | `prisma migrate deploy` |
@@ -205,12 +206,12 @@ issues (values are never printed). `.env` is git-ignored.
 | `AI_PRICE_OUTPUT_PER_MILLION` | `0` | USD per million output tokens |
 | `AI_MAX_INPUT_CHARS` | `4000` | Prompt truncation limit for the serialized context sent to the provider |
 | `AI_MAX_OUTPUT_TOKENS` | `1024` | Maximum tokens requested from the provider per call |
-| `PUSH_ENABLED` | `false` | Enables Web Push reminder dispatch and subscription registration; when false, `POST /v1/notifications/subscriptions` returns `503 push_disabled` |
+| `PUSH_ENABLED` | `false` | Enables Web Push delivery and subscription registration; when false, `POST /v1/notifications/subscriptions` returns `503 push_disabled`, but reminder emails still dispatch |
 | `VAPID_PUBLIC_KEY` | unset | VAPID public key returned to browsers by `GET /v1/notifications`; required when `PUSH_ENABLED=true` |
 | `VAPID_PRIVATE_KEY` | unset | VAPID private key used to sign pushes; required when enabled, never logged or returned |
 | `VAPID_SUBJECT` | unset | VAPID contact (`mailto:…` or `http(s)://…`); required when enabled |
-| `PUSH_DISPATCH_INTERVAL_SECONDS` | `60` | How often the server scans for due reminders (10–3600) |
-| `PUSH_DISPATCH_WINDOW_SECONDS` | `90` | Delivery window after each scheduled local reminder time (30–900) |
+| `PUSH_DISPATCH_INTERVAL_SECONDS` | `60` | How often the server scans for due email and Web Push reminders (10–3600) |
+| `PUSH_DISPATCH_WINDOW_SECONDS` | `90` | Delivery window after each scheduled local reminder time for email and Web Push (30–900) |
 | `SL_API_KEY` | unset | Sendliberty API key (`Authorization: Bearer …`); server-side only, never expose in frontend code |
 | `SL_FROM` | unset | Sendliberty sender, e.g. `Habit Diary <sender@gmail.com>`; must be set with `SL_API_KEY` and match a connected Gmail/Workspace account |
 | `SMTP_HOST` | unset | Optional SMTP fallback when Sendliberty is not configured; if unset in development the app uses an Ethereal test inbox. Production needs Sendliberty or `SMTP_HOST` |
@@ -225,7 +226,7 @@ issues (values are never printed). `.env` is git-ignored.
 ```text
 src/
 ├── app.js                      # createApp(): middleware, routes, composition root (no listen)
-├── server.js                   # entry point: env, DB, listen, cleanup + push dispatch timers, graceful shutdown
+├── server.js                   # entry point: env, DB, listen, cleanup + reminder dispatch timers, graceful shutdown
 ├── config/
 │   ├── env.js                  # fail-fast environment validation
 │   └── logger.js               # structured JSON logger + redaction
@@ -281,7 +282,7 @@ src/
 │   ├── goal.repository.js      # goals, milestones, tasks and Today queries
 │   ├── habit.repository.js     # habits, schedules, check-ins, monthly plans, Today
 │   ├── journal.repository.js   # daily journal entries
-│   ├── notification.repository.js # push preferences, subscriptions and delivery dedupe
+│   ├── notification.repository.js # reminder preferences, push subscriptions and email/push delivery dedupe
 │   └── health.repository.js
 ├── routes/
 │   ├── v1/index.js
@@ -295,7 +296,7 @@ src/
 │   ├── v1/journal.routes.js    # daily journal entries (/v1/journal)
 │   ├── v1/me.routes.js         # profile & preferences (/v1/me)
 │   ├── v1/milestones.routes.js # milestone read/update/delete (/v1/milestones)
-│   ├── v1/notifications.routes.js # push preferences and subscriptions (/v1/notifications)
+│   ├── v1/notifications.routes.js # reminder preferences and push subscriptions (/v1/notifications)
 │   ├── v1/sessions.routes.js   # active sessions and device revoke (/v1/me/sessions)
 │   ├── v1/tasks.routes.js      # task read/update/delete (/v1/tasks)
 │   └── v1/today.routes.js      # daily view (/v1/today)
@@ -359,7 +360,7 @@ DB proxy so existing query methods automatically share that transaction.
 returns an Express app without listening. Tests inject in-memory repositories,
 fake services (AI, export, analytics, notifications, push sender) and a fake
 mailer; `server.js` is the only place that calls `listen()` and starts the
-retention and push-dispatch timers.
+retention and reminder-dispatch timers.
 
 ## API documentation (Swagger UI)
 
@@ -928,28 +929,35 @@ day:
 
 ## Notifications API (`/v1/notifications`)
 
-Optional Web Push (VAPID) reminders; no email/SMS provider is involved. Routes
-require a session cookie and are scoped to the signed-in user. Web Push is off
-unless `PUSH_ENABLED=true` with `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and
-`VAPID_SUBJECT`.
+Daily and weekly reminder preferences deliver **email** through the configured
+mail transport (Sendliberty or SMTP) at the user's chosen local time. Optional
+Web Push (VAPID) is delivered in addition when `PUSH_ENABLED=true` with
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT`. Routes require a
+session cookie and are scoped to the signed-in user. No SMS provider is used.
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/notifications` | Returns `{ "pushEnabled", "publicKey", "preferences", "subscriptions" }`. `publicKey` is `null` when disabled; `preferences` is `{ dailyReminderEnabled, dailyReminderTime, weeklyReviewEnabled, weeklyReviewDay, weeklyReviewTime }`; each subscription exposes only `{ id, createdAt, lastUsedAt, userAgent }`. |
-| PATCH | `/notifications/preferences` | Partially updates `dailyReminderEnabled`, `dailyReminderTime` (`HH:MM`), `weeklyReviewEnabled`, `weeklyReviewDay` (ISO weekday 1–7) and/or `weeklyReviewTime` (`HH:MM`); returns `{ "preferences": {…} }`. At least one field is required. Times are local wall-clock values in the user's profile timezone; defaults are off, 09:00 daily and Sunday 10:00 weekly. Preferences can be saved even while push is disabled. |
+| PATCH | `/notifications/preferences` | Partially updates `dailyReminderEnabled`, `dailyReminderTime` (`HH:MM`), `weeklyReviewEnabled`, `weeklyReviewDay` (ISO weekday 1–7) and/or `weeklyReviewTime` (`HH:MM`); returns `{ "preferences": {…} }`. At least one field is required. Times are local wall-clock values in the user's profile timezone; defaults are off, 09:00 daily and Sunday 10:00 weekly. Preferences can be saved even while push is disabled; enabled reminders are delivered by email. |
 | POST | `/notifications/subscriptions` | Registers a browser `PushSubscription` for the current session: body `{ "endpoint", "keys": { "p256dh", "auth" } }`; returns `201 { "subscription": { id, createdAt, lastUsedAt, userAgent } }`. The same browser endpoint is reassigned to the new account on sign-in; signing out or revoking the session deletes its subscriptions. Returns `503 push_disabled` while push is disabled. |
 | DELETE | `/notifications/subscriptions/:id` | Deletes one owned subscription and returns `{ "message": "Push subscription removed." }`; `404` for unknown/foreign ids, `422` for non-UUID ids. |
 
-Reminder dispatch runs in `server.js` every `PUSH_DISPATCH_INTERVAL_SECONDS`
-when push is enabled. `NotificationService.dispatchDue()` calls the
-`push_due_reminders(now, window)` `SECURITY DEFINER` function to find due
-daily/weekly reminders in each user's local timezone, claims one
-`push_deliveries` row per `(endpoint_hash, kind, period_key)` to deduplicate,
-skips daily reminders when no habits are pending today, removes subscriptions
-whose push service returns `404`/`410`, releases the claim on transient
-failures so the next scan can retry, and purges delivery rows older than 90
-days. Push endpoints and keys are stored only for delivery and are never
-returned or exported.
+Reminder dispatch runs in `server.js` every `PUSH_DISPATCH_INTERVAL_SECONDS`.
+Email dispatch runs independently of `PUSH_ENABLED`; Web Push runs only when
+push is enabled. `NotificationService.dispatchDue()` calls
+`email_due_reminders(now, window)` to find due email reminders for every user
+with an enabled preference (no browser push subscription required), and
+`push_due_reminders(now, window)` for Web Push reminders. Both resolve local
+times in the user's profile timezone, skip daily reminders when no habits are
+pending today, deduplicate one delivery per user/kind/period in
+`email_reminder_deliveries` and per endpoint/kind/period in `push_deliveries`,
+and release the claim on failure so a later scan can retry. Weekly reviews are
+always sent on the configured day. Emails are localized from the user's
+`locale` and include HTML and plain-text bodies. Web Push removes subscriptions
+whose push service returns `404`/`410`. Delivery rows older than 90 days are
+purged after each scan. Push endpoints and keys and recipient email addresses
+are stored only for delivery and are never returned by the API or included in
+account exports; email delivery logs redact addresses.
 
 ## AI planning API (`/v1/ai`)
 
@@ -1060,12 +1068,15 @@ restricted runtime connection (`DATABASE_URL_POOLED`) and privileged
   the `ai_spend_since(timestamptz)` SECURITY DEFINER function from migration
   `6_ai_spend_function`, which returns one aggregate across tenants for the
   pre-call daily/monthly budget check (no rows or identifiers are exposed).
-- **Web Push reminder dispatch.** When `PUSH_ENABLED=true`, a second unref'd
-  timer in `server.js` runs `NotificationService.dispatchDue()` immediately
-  and then every `PUSH_DISPATCH_INTERVAL_SECONDS`; failures are logged as
-  structured errors without stopping the timer. Delivery rows older than 90
-  days are pruned after each scan, and push subscriptions cascade-delete with
-  their session or account.
+- **Reminder dispatch (email + optional Web Push).** An unref'd timer in
+  `server.js` runs `NotificationService.dispatchDue()` immediately and then
+  every `PUSH_DISPATCH_INTERVAL_SECONDS`; failures are logged as structured
+  errors without stopping the timer. Email reminders reuse the configured
+  mail transport and locale, deduplicate per user/kind/period, and retry
+  transient failures. Web Push additionally runs only when `PUSH_ENABLED=true`.
+  Delivery rows older than 90 days are pruned after each scan, and reminder
+  deliveries cascade-delete with the account; push subscriptions also
+  cascade-delete with their session.
 - The server also logs and shuts down cleanly on `SIGINT`/`SIGTERM` (with a 10 s
   forced-exit fallback), clears both timers, and handles unhandled
   rejections/exceptions.
@@ -1092,7 +1103,7 @@ Rules enforced by the database (see the migration for exact definitions):
 | `users.email` non-blank and unique; duplicate returns `409` | CHECK + unique index `users_email_key` |
 | Password reset token hashes are unique and expire after creation | CHECK + unique constraints |
 | Session token is 64 lowercase hex chars, `expires_at > created_at`; public session `id` is a unique UUID, `last_used_at` defaults to now, optional `user_agent` ≤ 512 chars | `sessions` CHECK constraints + migration `7_session_metadata` |
-| Reminder preferences: minutes 0–1439, weekly day 1–7, one row per user; push subscriptions tied to an owned session with unique 64-hex `endpoint_hash`; delivery dedupe key `(endpoint_hash, kind, period_key)` with kind `daily_reminder`/`weekly_review` | migration `8_push_notifications` CHECKs, FKs and unique indexes |
+| Reminder preferences: minutes 0–1439, weekly day 1–7, one row per user; push subscriptions tied to an owned session with unique 64-hex `endpoint_hash`; push delivery dedupe key `(endpoint_hash, kind, period_key)`; email delivery dedupe key `(user_id, kind, period_key)` with kind `daily_reminder`/`weekly_review` | migrations `8_push_notifications` and `9z_reminder_emails` CHECKs, FKs and unique indexes |
 | Goal year ∈ 2026–2100; titles, journal bodies, AI kinds not blank | CHECK constraints |
 | Per-habit monthly plan: unique `(habit_id, month)`, `month` is the first of a month, description non-blank and ≤ 2,000 chars | `habit_months` CHECKs + unique key |
 | `milestones.description` optional text; `goals.is_default` marks the hidden per-year default goal | migration `3_habit_months_and_milestone_description` |
@@ -1105,21 +1116,21 @@ Rules enforced by the database (see the migration for exact definitions):
 | Journal entries cannot be future-dated | `journal_entries_validate_day` trigger |
 | `updated_at` maintained even for raw SQL updates | `touch_updated_at` triggers |
 | Global retention scan of AI request metadata by `created_at` | `ai_requests_created_at_idx` (migration `4_ai_requests_created_at_index`) |
-| Tenant isolation for every user-owned table (`USING` and `WITH CHECK`) | RLS policies in migrations `5_row_level_security` and `8_push_notifications` |
+| Tenant isolation for every user-owned table (`USING` and `WITH CHECK`) | RLS policies in migrations `5_row_level_security`, `8_push_notifications` and `9z_reminder_emails` |
 | Cross-tenant AI spend total for the budget guard (aggregate only) | `ai_spend_since(timestamptz)` SECURITY DEFINER function (migration `6_ai_spend_function`) |
-| Session last-used touch, push subscription upsert, due-reminder discovery and delivery purge without tenant context (narrow SECURITY DEFINER helpers) | migration `7_session_metadata` (`auth_touch_session`) and migration `8_push_notifications` (`push_upsert_subscription`, `push_due_reminders`, `push_purge_deliveries`) |
+| Session last-used touch, push subscription upsert, due-reminder discovery and delivery purge without tenant context (narrow SECURITY DEFINER helpers) | migration `7_session_metadata` (`auth_touch_session`), migration `8_push_notifications` (`push_upsert_subscription`, `push_due_reminders`, `push_purge_deliveries`) and migration `9z_reminder_emails` (`email_due_reminders`, `email_purge_reminder_deliveries`) |
 
 ### Row-level security (migration `5_row_level_security`)
 
 Strict PostgreSQL RLS is a second isolation layer behind application ownership
-checks. All 15 tenant tables have RLS enabled with both `USING` and `WITH CHECK`
+checks. All 16 tenant tables have RLS enabled with both `USING` and `WITH CHECK`
 policies keyed by `app_current_user_id()` =
 `nullif(current_setting('app.current_user_id', true), '')::uuid`:
 
 | Tables | Policy predicate |
 | --- | --- |
 | `users` | `id = app_current_user_id()` |
-| `sessions`, `password_resets`, `goals`, `journal_entries`, `ai_requests`, `notification_preferences`, `push_subscriptions`, `push_deliveries` | `user_id = app_current_user_id()` (`id = app_current_user_id()` for `notification_preferences`) |
+| `sessions`, `password_resets`, `goals`, `journal_entries`, `ai_requests`, `notification_preferences`, `push_subscriptions`, `push_deliveries`, `email_reminder_deliveries` | `user_id = app_current_user_id()` (`id = app_current_user_id()` for `notification_preferences`) |
 | `milestones`, `habits`, `tasks` | `app_is_goal_owner(goal_id)` (goal belongs to the current user) |
 | `habit_schedules`, `habit_months`, `check_ins` | `app_is_habit_owner(habit_id)` (habit -> goal belongs to the current user) |
 
@@ -1127,9 +1138,10 @@ policies keyed by `app_current_user_id()` =
   `SECURITY DEFINER` functions and bypasses RLS as expected. The runtime role
   (`DATABASE_URL_POOLED`, e.g. `habit_diary_app`) must be non-owner,
   `NOSUPERUSER` and `NOBYPASSRLS`. `scripts/setup-rls-role.sql` grants only DML
-  on the 15 application tables, sequence usage, schema usage and `EXECUTE` on
+  on the 16 application tables, sequence usage, schema usage and `EXECUTE` on
   the helper/privileged functions (`auth_touch_session`, `push_upsert_subscription`,
-  `push_due_reminders`, `push_purge_deliveries` included); `_prisma_migrations`
+  `push_due_reminders`, `push_purge_deliveries`, `email_due_reminders`,
+  `email_purge_reminder_deliveries` included); `_prisma_migrations`
   is intentionally not granted. Re-run it after migrations that add tables or
   when provisioning a differently named role.
 - **Transaction-scoped tenant context.** `createApp()` wraps repositories with
@@ -1143,8 +1155,8 @@ policies keyed by `app_current_user_id()` =
   queries see zero rows and cannot write.
 - **Pre-auth and maintenance paths.** Login/register email lookup, session token
   lookup/touch, password-reset token lookup, logout session deletion, expired-auth
-  purge, bounded AI-metadata purge, push subscription upsert, due-reminder
-  discovery and old-delivery purge run through narrow `SECURITY DEFINER`
+  purge, bounded AI-metadata purge, push subscription upsert, due email/push
+  reminder discovery and old-delivery purge run through narrow `SECURITY DEFINER`
   functions with a locked `search_path`, revoked from `PUBLIC` and granted only
   to the runtime role. Account creation sets context to the new user id;
   sessions/password resets and the atomic reset consumption transaction run in
@@ -1218,14 +1230,14 @@ in the past, AI caps/retention, and validation of user input lengths.
 - `npm run test:schema` (or `bash scripts/test-schema.sh`) creates a throwaway
   database and a temporary restricted `NOBYPASSRLS` role on the local PostgreSQL
   socket, runs `prisma migrate deploy`, applies `scripts/setup-rls-role.sql`,
-  asserts `prisma migrate diff` reports no drift, then executes 120 database
+  asserts `prisma migrate diff` reports no drift, then executes 124 database
   checks: the original schema invariants (including migrations
   `1_email_auth`, `2_drop_email_verification`,
   `3_habit_months_and_milestone_description`,
   `4_ai_requests_created_at_index`, `6_ai_spend_function`,
-  `7_session_metadata`, `8_push_notifications` and
-  `9_auth_find_session_created_at`) plus restricted-role RLS
-  checks (no-context reads return zero rows across all 15 tenant tables,
+  `7_session_metadata`, `8_push_notifications`, `9_auth_find_session_created_at`
+  and `9z_reminder_emails`) plus restricted-role RLS
+  checks (no-context reads return zero rows across all 16 tenant tables,
   cross-tenant select/update/delete/insert/reparent denied, own CRUD succeeds,
   account deletion cascades, pre-auth functions work without context, global
   auth/AI retention purges still work in batches, the cross-tenant AI spend
@@ -1306,8 +1318,17 @@ in the past, AI caps/retention, and validation of user input lengths.
   never exposed. `GET /v1/me/export` provides a self-service JSON or CSV ZIP
   snapshot of user-owned content (excluding secrets, sessions, push endpoints/
   keys and AI metadata) rather than a separate export table.
-- **Web Push reminders (migration `8_push_notifications`):** reminders use the
-  browser Push API with operator-supplied VAPID keys and are disabled unless
+- **Email reminders (migration `9z_reminder_emails`):** enabled daily and
+  weekly preferences are emailed at the user's local time through Sendliberty
+  or SMTP, independent of `PUSH_ENABLED`. The migration name sorts after
+  `9_auth_find_session_created_at` under Prisma's lexicographic ordering
+  (plain `10_…` would sort between `1_email_auth` and `2_…`). `email_reminder_deliveries` uniquely
+  keys `(user_id, kind, period_key)` so each user receives at most one email
+  per period; a failed send releases the claim for retry. Daily emails are
+  skipped when no habits are pending today; weekly reviews are always sent.
+  Templates are localized (`en`/`fr`) with HTML and plain-text alternatives.
+- **Web Push reminders (migration `8_push_notifications`):** reminders also use
+  the browser Push API with operator-supplied VAPID keys when
   `PUSH_ENABLED=true`; preferences are stored even while disabled. Subscription
   rows are tied to sessions and cascade-delete on logout/revocation; delivery
   dedupe lives in `push_deliveries` keyed by endpoint hash so re-subscribing

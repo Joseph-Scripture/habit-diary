@@ -47,9 +47,10 @@ model User {
   journal              JournalEntry[]
   aiRequests           AiRequest[]
   passwordResets       PasswordReset[]
-  notificationPreference NotificationPreference?
-  pushSubscriptions    PushSubscription[]
-  pushDeliveries       PushDelivery[]
+  notificationPreference  NotificationPreference?
+  pushSubscriptions       PushSubscription[]
+  pushDeliveries          PushDelivery[]
+  emailReminderDeliveries EmailReminderDelivery[]
 
   @@map("users")
 }
@@ -131,6 +132,20 @@ model PushDelivery {
   @@index([userId])
   @@index([sentAt])
   @@map("push_deliveries")
+}
+
+model EmailReminderDelivery {
+  id        Int      @id @default(autoincrement())
+  userId    String   @map("user_id") @db.Uuid
+  kind      String
+  periodKey String   @map("period_key")
+  sentAt    DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([userId, kind, periodKey])
+  @@index([userId])
+  @@index([sentAt])
+  @@map("email_reminder_deliveries")
 }
 
 model Goal {

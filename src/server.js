@@ -34,24 +34,30 @@ const cleanupTimer = setInterval(runRetentionCleanup, env.CLEANUP_INTERVAL_SECON
 cleanupTimer.unref();
 runRetentionCleanup();
 
-// ── Periodic Web Push reminder dispatch (only when push is configured) ─────
+// ── Periodic reminder dispatch (email always; Web Push when enabled) ───────
 
-let pushTimer = null;
-if (env.PUSH_ENABLED && app.locals.notificationService) {
+let reminderTimer = null;
+if (app.locals.notificationService) {
   const notificationService = app.locals.notificationService;
-  async function runPushDispatch() {
+  async function runReminderDispatch() {
     try {
       const stats = await notificationService.dispatchDue();
-      if (stats.sent || stats.failed || stats.removed) {
-        logger.info("Push reminder dispatch finished", stats);
+      if (
+        stats.sent ||
+        stats.failed ||
+        stats.removed ||
+        stats.emailsSent ||
+        stats.emailsFailed
+      ) {
+        logger.info("Reminder dispatch finished", stats);
       }
     } catch (err) {
-      logger.error("Push reminder dispatch failed", { message: err.message });
+      logger.error("Reminder dispatch failed", { message: err.message });
     }
   }
-  pushTimer = setInterval(runPushDispatch, env.PUSH_DISPATCH_INTERVAL_SECONDS * 1000);
-  pushTimer.unref();
-  runPushDispatch();
+  reminderTimer = setInterval(runReminderDispatch, env.PUSH_DISPATCH_INTERVAL_SECONDS * 1000);
+  reminderTimer.unref();
+  runReminderDispatch();
 }
 
 // ── Graceful shutdown ───────────────────────────────────────────────────────
@@ -64,7 +70,7 @@ function shutdown(signal, exitCode = 0) {
   shuttingDown = true;
   logger.info("Shutting down", { signal });
   clearInterval(cleanupTimer);
-  if (pushTimer) clearInterval(pushTimer);
+  if (reminderTimer) clearInterval(reminderTimer);
 
   const forceExit = setTimeout(() => {
     logger.warn("Forced shutdown after timeout", { timeoutMs: FORCE_SHUTDOWN_MS });

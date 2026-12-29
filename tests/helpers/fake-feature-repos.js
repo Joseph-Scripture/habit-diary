@@ -8,6 +8,9 @@ export class FakeNotificationRepo {
     this.deliveries = new Set(); // endpointHash|kind|periodKey
     this.dueReminders = [];
     this.purgedBefore = [];
+    this.emailDeliveries = new Set(); // userId|kind|periodKey
+    this.dueEmailReminders = [];
+    this.purgedEmailBefore = [];
   }
 
   async getPreferences(userId) {
@@ -95,6 +98,29 @@ export class FakeNotificationRepo {
 
   async purgeDeliveries(before) {
     this.purgedBefore.push(before);
+    return 0;
+  }
+
+  async listDueEmailReminders(now, windowSeconds) {
+    this.lastEmailDueArgs = { now, windowSeconds };
+    return this.dueEmailReminders.map((row) => ({ ...row }));
+  }
+
+  async claimEmailDelivery({ userId, kind, periodKey, now }) {
+    const key = `${userId}|${kind}|${periodKey}`;
+    if (this.emailDeliveries.has(key)) return false;
+    this.emailDeliveries.add(key);
+    this.lastEmailClaim = { userId, kind, periodKey, now };
+    return true;
+  }
+
+  async releaseEmailDelivery({ userId, kind, periodKey }) {
+    this.emailDeliveries.delete(`${userId}|${kind}|${periodKey}`);
+    return { count: 1 };
+  }
+
+  async purgeEmailDeliveries(before) {
+    this.purgedEmailBefore.push(before);
     return 0;
   }
 

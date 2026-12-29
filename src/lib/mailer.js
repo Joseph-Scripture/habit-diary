@@ -79,9 +79,11 @@ function cleanName(name) {
   return typeof name === "string" ? name.trim().slice(0, 80) : "";
 }
 
-function greetingFor(name) {
+function greetingFor(name, locale = "en") {
   const clean = cleanName(name);
-  return clean ? `Hi ${clean},` : "Hi there,";
+  const isFr = locale === "fr";
+  if (clean) return isFr ? `Bonjour ${clean},` : `Hi ${clean},`;
+  return isFr ? "Bonjour," : "Hi there,";
 }
 
 function formatUtcTime(value) {
@@ -380,5 +382,152 @@ export async function sendWelcomeEmail({ env, to, name, fetchImpl }) {
 
 export async function sendLoginNotificationEmail({ env, to, name, userAgent, time, fetchImpl }) {
   const { subject, text, html } = buildLoginNotificationEmail(env, { name, userAgent, time });
+  return sendEmail({ env, to, subject, text, html, fetchImpl });
+}
+
+export function buildDailyReminderEmail(env, { name, pending = 0, locale = "en" } = {}) {
+  const isFr = locale === "fr";
+  const appUrl = baseAppUrl(env);
+  const settingsUrl = `${appUrl}/settings`;
+  const count = Number.isFinite(Number(pending)) ? Math.max(0, Math.trunc(Number(pending))) : 0;
+  const greeting = greetingFor(name, locale);
+  const countLine = isFr
+    ? count === 1
+      ? "Vous avez 1 habitude à valider aujourd’hui."
+      : `Vous avez ${count} habitudes à valider aujourd’hui.`
+    : count === 1
+      ? "You have 1 habit to check in today."
+      : `You have ${count} habits to check in today.`;
+  const encouragement = isFr
+    ? "Un petit pas suffit. Ouvrez Habit Diary pour valider votre journée."
+    : "A small step is enough. Open Habit Diary to check in for today.";
+  const buttonLabel = isFr ? "Ouvrir Habit Diary" : "Open Habit Diary";
+  const linkIntro = isFr
+    ? "Si le bouton ne fonctionne pas, copiez et collez ce lien dans votre navigateur :"
+    : "If the button doesn't work, copy and paste this link into your browser:";
+  const manageLabel = isFr ? "Gérer mes rappels" : "Manage reminders";
+  const manageLine = isFr
+    ? "Vous pouvez modifier ou désactiver vos rappels à tout moment dans les paramètres."
+    : "You can change or turn off your reminders at any time in Settings.";
+  const subject = isFr
+    ? count === 1
+      ? "1 habitude vous attend aujourd’hui"
+      : `${count} habitudes vous attendent aujourd’hui`
+    : count === 1
+      ? "1 habit is waiting today"
+      : `${count} habits are waiting today`;
+  const heading = isFr ? "Rappel quotidien" : "Daily reminder";
+  const footer = isFr
+    ? "Vous recevez cet e-mail car les rappels quotidiens sont activés dans vos paramètres Habit Diary. Vous pouvez les désactiver à tout moment dans Paramètres → Rappels et notifications."
+    : "You received this email because daily reminders are enabled in your Habit Diary settings. You can turn them off at any time in Settings → Reminders & notifications.";
+
+  const text = [
+    greeting,
+    "",
+    countLine,
+    "",
+    encouragement,
+    "",
+    `${buttonLabel}: ${appUrl}`,
+    "",
+    `${manageLabel}: ${settingsUrl}`,
+    "",
+    "— Habit Diary",
+  ].join("\n");
+
+  const bodyHtml = `<p style="${P_STYLE}">${escapeHtml(greeting)}</p>
+    <p style="${P_STYLE}">${escapeHtml(countLine)}</p>
+    <p style="${P_STYLE}">${escapeHtml(encouragement)}</p>
+    ${renderButton(appUrl, buttonLabel)}
+    ${renderLinkBox(appUrl, linkIntro)}
+    <p style="${P_STYLE}margin-bottom:0;">${escapeHtml(manageLine)} <a href="${escapeHtml(settingsUrl)}" target="_blank" rel="noopener noreferrer" style="color:${COLORS.brand};text-decoration:underline;">${escapeHtml(manageLabel)}</a></p>`;
+
+  const html = renderEmailLayout({
+    title: subject,
+    previewText: countLine,
+    heading,
+    bodyHtml,
+    footerHtml: footer,
+  });
+
+  return { subject, text, html };
+}
+
+export function buildWeeklyReviewEmail(env, { name, locale = "en" } = {}) {
+  const isFr = locale === "fr";
+  const appUrl = baseAppUrl(env);
+  const journalUrl = `${appUrl}/journal`;
+  const settingsUrl = `${appUrl}/settings`;
+  const greeting = greetingFor(name, locale);
+  const subject = isFr
+    ? "Votre revue hebdomadaire Habit Diary"
+    : "Your weekly Habit Diary review";
+  const heading = isFr
+    ? "C’est l’heure de votre revue hebdomadaire"
+    : "Time for your weekly review";
+  const body = isFr
+    ? "Prenez quelques minutes pour revoir votre semaine et écrire dans votre journal."
+    : "Take a few minutes to review your week and write in your journal.";
+  const support = isFr
+    ? "Même quelques lignes suffisent pour garder une trace claire de votre semaine."
+    : "A few lines are enough to keep a clear record of your week.";
+  const buttonLabel = isFr ? "Écrire dans mon journal" : "Write in your journal";
+  const linkIntro = isFr
+    ? "Si le bouton ne fonctionne pas, copiez et collez ce lien dans votre navigateur :"
+    : "If the button doesn't work, copy and paste this link into your browser:";
+  const manageLabel = isFr ? "Gérer mes rappels" : "Manage reminders";
+  const manageLine = isFr
+    ? "Vous pouvez modifier ou désactiver cette revue à tout moment dans les paramètres."
+    : "You can change or turn off this review at any time in Settings.";
+  const footer = isFr
+    ? "Vous recevez cet e-mail car la revue hebdomadaire est activée dans vos paramètres Habit Diary. Vous pouvez la désactiver à tout moment dans Paramètres → Rappels et notifications."
+    : "You received this email because the weekly review is enabled in your Habit Diary settings. You can turn it off at any time in Settings → Reminders & notifications.";
+
+  const text = [
+    greeting,
+    "",
+    body,
+    "",
+    support,
+    "",
+    `${buttonLabel}: ${journalUrl}`,
+    "",
+    `${manageLabel}: ${settingsUrl}`,
+    "",
+    "— Habit Diary",
+  ].join("\n");
+
+  const bodyHtml = `<p style="${P_STYLE}">${escapeHtml(greeting)}</p>
+    <p style="${P_STYLE}">${escapeHtml(body)}</p>
+    <p style="${P_STYLE}">${escapeHtml(support)}</p>
+    ${renderButton(journalUrl, buttonLabel)}
+    ${renderLinkBox(journalUrl, linkIntro)}
+    <p style="${P_STYLE}margin-bottom:0;">${escapeHtml(manageLine)} <a href="${escapeHtml(settingsUrl)}" target="_blank" rel="noopener noreferrer" style="color:${COLORS.brand};text-decoration:underline;">${escapeHtml(manageLabel)}</a></p>`;
+
+  const html = renderEmailLayout({
+    title: subject,
+    previewText: body,
+    heading,
+    bodyHtml,
+    footerHtml: footer,
+  });
+
+  return { subject, text, html };
+}
+
+export async function sendDailyReminderEmail({
+  env,
+  to,
+  name,
+  pending,
+  locale,
+  fetchImpl,
+}) {
+  const { subject, text, html } = buildDailyReminderEmail(env, { name, pending, locale });
+  return sendEmail({ env, to, subject, text, html, fetchImpl });
+}
+
+export async function sendWeeklyReviewEmail({ env, to, name, locale, fetchImpl }) {
+  const { subject, text, html } = buildWeeklyReviewEmail(env, { name, locale });
   return sendEmail({ env, to, subject, text, html, fetchImpl });
 }

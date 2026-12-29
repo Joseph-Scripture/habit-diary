@@ -14,6 +14,18 @@ const DEFAULT_PREFERENCES = {
 const DELIVERY_RETENTION_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+function emptyDispatchStats() {
+  return {
+    sent: 0,
+    failed: 0,
+    removed: 0,
+    skipped: 0,
+    emailsSent: 0,
+    emailsFailed: 0,
+    emailsSkipped: 0,
+  };
+}
+
 const fieldError = (field, message) =>
   new AppError({
     statusCode: 422,
@@ -117,7 +129,7 @@ export class NotificationService {
     todayService,
     pushSender,
     env = {},
-    { now = () => new Date() } = {},
+    { now = () => new Date(), mailer = null } = {},
   ) {
     this.notificationRepo = notificationRepo;
     this.authRepo = authRepo;
@@ -125,11 +137,21 @@ export class NotificationService {
     this.pushSender = pushSender;
     this.env = env;
     this.now = now;
+    this.mailer = mailer;
     this._dispatching = false;
   }
 
   get pushEnabled() {
     return Boolean(this.env.PUSH_ENABLED);
+  }
+
+  get emailRemindersEnabled() {
+    return Boolean(
+      this.mailer &&
+        typeof this.notificationRepo.listDueEmailReminders === "function" &&
+        (typeof this.mailer.sendDailyReminderEmail === "function" ||
+          typeof this.mailer.sendWeeklyReviewEmail === "function"),
+    );
   }
 
   async getState(userId) {
@@ -239,91 +261,200 @@ export class NotificationService {
     }).length;
   }
 
-  async dispatchDue(now = this.now()) {
-    if (!this.pushEnabled || this._dispatching) {
-      return { sent: 0, failed: 0, removed: 0, skipped: 0 };
+  async _dispatchPushReminders(now, stats) {
+    const due = await this.notificationRepo.listDueReminders(
+      now,
+      this.env.PUSH_DISPATCH_WINDOW_SECONDS ?? 90,
+    );
+
+    for (const reminder of due) {
+      try {
+        await this.authRepo.withUser(reminder.userId, async () => {
+          const subscriptions = await this.notificationRepo.listSubscriptions(reminder.userId);
+          if (subscriptions.length === 0) return;
+
+          let pending = 0;
+          if (reminder.kind === "daily_reminder") {
+            pending = await this._dispatchDailyPending(reminder.userId);
+            if (pending === 0) {
+              stats.skipped += 1;
+              return;
+            }
+          }
+
+          const payload = buildReminderPayload(reminder.locale, reminder.kind, { pending });
+
+          for (const subscription of subscriptions) {
+            const claimed = await this.notificationRepo.claimDelivery({
+              userId: reminder.userId,
+              endpointHash: subscription.endpointHash,
+              kind: reminder.kind,
+              periodKey: reminder.periodKey,
+              now,
+            });
+            if (!claimed) continue;
+
+            try {
+              await this.pushSender.sendNotification(subscription, payload);
+              stats.sent += 1;
+              await this.notificationRepo.touchSubscription(subscription.id, now).catch(() => {});
+            } catch (err) {
+              const statusCode = err?.statusCode ?? err?.status;
+              if (statusCode === 404 || statusCode === 410) {
+                await this.notificationRepo.deleteSubscription(reminder.userId, subscription.id).catch(() => {});
+                stats.removed += 1;
+              } else {
+                await this.notificationRepo.releaseDelivery({
+                  userId: reminder.userId,
+                  endpointHash: subscription.endpointHash,
+                  kind: reminder.kind,
+                  periodKey: reminder.periodKey,
+                }).catch(() => {});
+                stats.failed += 1;
+                logger.warn("Push notification delivery failed", {
+                  userId: reminder.userId,
+                  kind: reminder.kind,
+                  statusCode: statusCode ?? null,
+                  message: err?.message ?? "unknown error",
+                });
+              }
+            }
+          }
+        });
+      } catch (err) {
+        stats.failed += 1;
+        logger.error("Push reminder dispatch failed", {
+          userId: reminder.userId,
+          kind: reminder.kind,
+          message: err?.message ?? "unknown error",
+        });
+      }
     }
-    this._dispatching = true;
-    const stats = { sent: 0, failed: 0, removed: 0, skipped: 0 };
 
     try {
-      const due = await this.notificationRepo.listDueReminders(
-        now,
-        this.env.PUSH_DISPATCH_WINDOW_SECONDS ?? 90,
+      await this.notificationRepo.purgeDeliveries(
+        new Date(now.getTime() - DELIVERY_RETENTION_DAYS * DAY_MS),
       );
+    } catch {
+      // Non-critical cleanup; delivery log is also removed on account delete.
+    }
+  }
 
-      for (const reminder of due) {
-        try {
-          await this.authRepo.withUser(reminder.userId, async () => {
-            const subscriptions = await this.notificationRepo.listSubscriptions(reminder.userId);
-            if (subscriptions.length === 0) return;
+  async _dispatchEmailReminder(reminder, now, stats) {
+    const send =
+      reminder.kind === "daily_reminder"
+        ? this.mailer.sendDailyReminderEmail?.bind(this.mailer)
+        : reminder.kind === "weekly_review"
+          ? this.mailer.sendWeeklyReviewEmail?.bind(this.mailer)
+          : null;
+    if (!send) return;
 
-            let pending = 0;
-            if (reminder.kind === "daily_reminder") {
-              pending = await this._dispatchDailyPending(reminder.userId);
-              if (pending === 0) {
-                stats.skipped += 1;
-                return;
-              }
-            }
+    let pending = 0;
+    if (reminder.kind === "daily_reminder") {
+      pending = await this.authRepo.withUser(reminder.userId, () =>
+        this._dispatchDailyPending(reminder.userId),
+      );
+      if (pending === 0) {
+        stats.emailsSkipped += 1;
+        return;
+      }
+    }
 
-            const payload = buildReminderPayload(reminder.locale, reminder.kind, { pending });
+    const claimed = await this.authRepo.withUser(reminder.userId, () =>
+      this.notificationRepo.claimEmailDelivery({
+        userId: reminder.userId,
+        kind: reminder.kind,
+        periodKey: reminder.periodKey,
+        now,
+      }),
+    );
+    if (!claimed) return;
 
-            for (const subscription of subscriptions) {
-              const claimed = await this.notificationRepo.claimDelivery({
-                userId: reminder.userId,
-                endpointHash: subscription.endpointHash,
-                kind: reminder.kind,
-                periodKey: reminder.periodKey,
-                now,
-              });
-              if (!claimed) continue;
-
-              try {
-                await this.pushSender.sendNotification(subscription, payload);
-                stats.sent += 1;
-                await this.notificationRepo.touchSubscription(subscription.id, now).catch(() => {});
-              } catch (err) {
-                const statusCode = err?.statusCode ?? err?.status;
-                if (statusCode === 404 || statusCode === 410) {
-                  await this.notificationRepo.deleteSubscription(reminder.userId, subscription.id).catch(() => {});
-                  stats.removed += 1;
-                } else {
-                  await this.notificationRepo.releaseDelivery({
-                    userId: reminder.userId,
-                    endpointHash: subscription.endpointHash,
-                    kind: reminder.kind,
-                    periodKey: reminder.periodKey,
-                  }).catch(() => {});
-                  stats.failed += 1;
-                  logger.warn("Push notification delivery failed", {
-                    userId: reminder.userId,
-                    kind: reminder.kind,
-                    statusCode: statusCode ?? null,
-                    message: err?.message ?? "unknown error",
-                  });
-                }
-              }
-            }
-          });
-        } catch (err) {
-          stats.failed += 1;
-          logger.error("Push reminder dispatch failed", {
+    try {
+      const base = {
+        env: this.env,
+        to: reminder.email,
+        name: reminder.name ?? null,
+        locale: reminder.locale,
+      };
+      if (reminder.kind === "daily_reminder") {
+        await send({ ...base, pending });
+      } else {
+        await send(base);
+      }
+      stats.emailsSent += 1;
+    } catch (err) {
+      await this.authRepo
+        .withUser(reminder.userId, () =>
+          this.notificationRepo.releaseEmailDelivery({
             userId: reminder.userId,
             kind: reminder.kind,
+            periodKey: reminder.periodKey,
+          }),
+        )
+        .catch(() => {});
+      stats.emailsFailed += 1;
+      logger.warn("Reminder email delivery failed", {
+        userId: reminder.userId,
+        kind: reminder.kind,
+        statusCode: err?.status ?? null,
+        message: err?.message ?? "unknown error",
+      });
+    }
+  }
+
+  async _dispatchEmailReminders(now, stats) {
+    const due = await this.notificationRepo.listDueEmailReminders(
+      now,
+      this.env.PUSH_DISPATCH_WINDOW_SECONDS ?? 90,
+    );
+
+    for (const reminder of due) {
+      try {
+        await this._dispatchEmailReminder(reminder, now, stats);
+      } catch (err) {
+        stats.emailsFailed += 1;
+        logger.error("Reminder email dispatch failed", {
+          userId: reminder.userId,
+          kind: reminder.kind,
+          message: err?.message ?? "unknown error",
+        });
+      }
+    }
+
+    try {
+      await this.notificationRepo.purgeEmailDeliveries(
+        new Date(now.getTime() - DELIVERY_RETENTION_DAYS * DAY_MS),
+      );
+    } catch {
+      // Non-critical cleanup; delivery log is also removed on account delete.
+    }
+  }
+
+  async dispatchDue(now = this.now()) {
+    if (this._dispatching) return emptyDispatchStats();
+    this._dispatching = true;
+    const stats = emptyDispatchStats();
+
+    try {
+      if (this.pushEnabled) {
+        try {
+          await this._dispatchPushReminders(now, stats);
+        } catch (err) {
+          logger.error("Push reminder scan failed", {
             message: err?.message ?? "unknown error",
           });
         }
       }
-
-      try {
-        await this.notificationRepo.purgeDeliveries(
-          new Date(now.getTime() - DELIVERY_RETENTION_DAYS * DAY_MS),
-        );
-      } catch {
-        // Non-critical cleanup; delivery log is also removed on account delete.
+      if (this.emailRemindersEnabled) {
+        try {
+          await this._dispatchEmailReminders(now, stats);
+        } catch (err) {
+          logger.error("Reminder email scan failed", {
+            message: err?.message ?? "unknown error",
+          });
+        }
       }
-
       return stats;
     } finally {
       this._dispatching = false;

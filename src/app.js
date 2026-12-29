@@ -31,6 +31,7 @@ import { createAiProvider } from "./lib/ai/provider.js";
 import { NotificationRepository } from "./repositories/notification.repository.js";
 import { NotificationService } from "./services/notification.service.js";
 import { createWebPushSender } from "./lib/push.js";
+import * as defaultMailer from "./lib/mailer.js";
 import { ExportRepository } from "./repositories/export.repository.js";
 import { ExportService } from "./services/export.service.js";
 import { AnalyticsRepository } from "./repositories/analytics.repository.js";
@@ -145,6 +146,7 @@ export function createApp({
     todayService,
     pushSender || createWebPushSender(env),
     env,
+    { mailer: mailer || defaultMailer },
   );
   const exportRepo = exportRepository || new ExportRepository(tenantDb);
   const exportService = injectedExportService || wrapTenantService(

@@ -100,4 +100,46 @@ export class NotificationRepository {
     `;
     return Number(rows[0]?.deleted ?? 0);
   }
+
+  // ── Email reminder scheduler ──────────────────────────────────────────────
+
+  async listDueEmailReminders(now, windowSeconds) {
+    const rows = await this.db.$queryRaw`
+      SELECT user_id, email, name, locale::text AS locale, timezone, kind, period_key, scheduled_for
+      FROM email_due_reminders(${now}, ${windowSeconds})
+    `;
+    return rows.map((row) => ({
+      userId: row.user_id,
+      email: row.email,
+      name: row.name,
+      locale: row.locale,
+      timezone: row.timezone,
+      kind: row.kind,
+      periodKey: row.period_key,
+      scheduledFor: row.scheduled_for,
+    }));
+  }
+
+  async claimEmailDelivery({ userId, kind, periodKey, now }) {
+    const rows = await this.db.$queryRaw`
+      INSERT INTO email_reminder_deliveries (user_id, kind, period_key, sent_at)
+      VALUES (${userId}::uuid, ${kind}, ${periodKey}, ${now})
+      ON CONFLICT (user_id, kind, period_key) DO NOTHING
+      RETURNING id
+    `;
+    return rows.length > 0;
+  }
+
+  releaseEmailDelivery({ userId, kind, periodKey }) {
+    return this.db.emailReminderDelivery.deleteMany({
+      where: { userId, kind, periodKey },
+    });
+  }
+
+  async purgeEmailDeliveries(before) {
+    const rows = await this.db.$queryRaw`
+      SELECT email_purge_reminder_deliveries(${before}) AS deleted
+    `;
+    return Number(rows[0]?.deleted ?? 0);
+  }
 }

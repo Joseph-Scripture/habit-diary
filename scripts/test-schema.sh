@@ -395,7 +395,7 @@ run_val "account deletion cascades to goals, milestones, journal, AI requests, s
 # with app.current_user_id set transaction-locally (or absent pre-auth).
 
 run_val "RLS enabled on every tenant table" \
-  "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND rowsecurity" "15"
+  "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND rowsecurity" "16"
 run_val "runtime role is restricted and owns no tables" \
   "SELECT (NOT r.rolsuper AND NOT r.rolbypassrls)::text || '|' ||
           (SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner = '$APP_ROLE')
@@ -450,6 +450,9 @@ run_ok "seed two tenants for RLS checks" \
    INSERT INTO push_deliveries (user_id, endpoint_hash, kind, period_key) VALUES
      ('$U3', repeat('a', 64), 'daily_reminder', '2026-12-28'),
      ('$U4', repeat('b', 64), 'weekly_review', '2026-W52');
+   INSERT INTO email_reminder_deliveries (user_id, kind, period_key) VALUES
+     ('$U3', 'daily_reminder', '2026-12-28'),
+     ('$U4', 'weekly_review', '2026-W52');
    COMMIT;"
 
 run_as_app_val "no tenant context returns zero rows across every tenant table" \
@@ -469,6 +472,7 @@ run_as_app_val "no tenant context returns zero rows across every tenant table" \
      UNION ALL SELECT count(*) FROM notification_preferences
      UNION ALL SELECT count(*) FROM push_subscriptions
      UNION ALL SELECT count(*) FROM push_deliveries
+     UNION ALL SELECT count(*) FROM email_reminder_deliveries
    ) counts" "0"
 run_as_app_val "empty/no context cannot update or delete rows" \
   "BEGIN;
@@ -497,6 +501,33 @@ run_as_app_val "tenant context sees only its own rows in all tables" \
           (SELECT count(*) FROM journal_entries) || '|' ||
           (SELECT count(*) FROM ai_requests);
    COMMIT;" "1|1|1|1|1|1|1|1|1|1|1|1"
+run_as_app_val "email reminder deliveries are tenant isolated" \
+  "BEGIN; SET LOCAL app.current_user_id = '$U3';
+   SELECT count(*) FROM email_reminder_deliveries; COMMIT;" "1"
+run_val "email reminder discovery finds due local times without any push subscription" \
+  "BEGIN;
+   INSERT INTO users (id, email, timezone, locale) VALUES
+     ('55555555-5555-4555-8555-555555555555', 'email-rls@example.com', 'Africa/Douala', 'fr');
+   INSERT INTO notification_preferences (user_id, daily_reminder_enabled, daily_reminder_minutes,
+     weekly_review_enabled, weekly_review_day, weekly_review_minutes)
+   VALUES ('55555555-5555-4555-8555-555555555555', true, 540, true, 1, 540);
+   SELECT count(*) || '|' || string_agg(email || ':' || kind || ':' || period_key, ',' ORDER BY kind)
+   FROM email_due_reminders('2026-12-28T08:00:30Z'::timestamptz, 90);
+   ROLLBACK;" "2|email-rls@example.com:daily_reminder:2026-12-28,email-rls@example.com:weekly_review:2026-W53"
+run_val "email reminder discovery respects the delivery window" \
+  "BEGIN;
+   INSERT INTO users (id, email, timezone, locale) VALUES
+     ('55555555-5555-4555-8555-555555555555', 'email-rls@example.com', 'Africa/Douala', 'fr');
+   INSERT INTO notification_preferences (user_id, daily_reminder_enabled, daily_reminder_minutes)
+   VALUES ('55555555-5555-4555-8555-555555555555', true, 540);
+   SELECT count(*) FROM email_due_reminders('2026-12-28T08:02:00Z'::timestamptz, 90);
+   ROLLBACK;" "0"
+run_val "email reminder purge removes only rows older than the cutoff" \
+  "BEGIN;
+   INSERT INTO email_reminder_deliveries (user_id, kind, period_key, sent_at) VALUES
+     ('$U3', 'daily_reminder', 'old-delivery', now() - interval '100 days');
+   SELECT email_purge_reminder_deliveries(now() - interval '90 days'); 
+   ROLLBACK;" "1"
 run_as_app_val "tenant cannot read another tenant's row by id" \
   "BEGIN; SET LOCAL app.current_user_id = '$U3';
    SELECT count(*) FROM users WHERE id = '$U4'; COMMIT;" "0"
@@ -621,7 +652,8 @@ run_val "account deletion cascade removed every row of the deleted tenant" \
         + (SELECT count(*) FROM check_ins WHERE habit_id = 301)
         + (SELECT count(*) FROM tasks WHERE goal_id = 101)
         + (SELECT count(*) FROM journal_entries WHERE user_id = '$U4')
-        + (SELECT count(*) FROM ai_requests WHERE user_id = '$U4')" "0"
+        + (SELECT count(*) FROM ai_requests WHERE user_id = '$U4')
+        + (SELECT count(*) FROM email_reminder_deliveries WHERE user_id = '$U4')" "0"
 run_val "deleting one tenant left the other tenant's rows intact" \
   "SELECT (SELECT count(*) FROM users WHERE id = '$U3')
         + (SELECT count(*) FROM goals WHERE id = 100)
