@@ -41,7 +41,7 @@ and call metadata logging).
 | Rate limiting | `express-rate-limit` 8 |
 | Database | PostgreSQL 16+, Prisma Client 7 (`@prisma/client`, `@prisma/adapter-pg`, `pg`) |
 | Passwords | `bcryptjs` (cost 12) |
-| Email | `nodemailer` 10 |
+| Email | `Sendliberty` transactional API (SMTP fallback via `nodemailer` 10) |
 | Config | `dotenv` + fail-fast validation in `src/config/env.js` |
 | API docs | OpenAPI 3.0 via `swagger-jsdoc` annotations, served by `swagger-ui-express` |
 | Logging | Zero-dependency JSON logger with redaction in `src/config/logger.js` |
@@ -101,7 +101,7 @@ site** that proxies `/v1/*` to this API, keeping session cookies first-party.
    | `DATABASE_URL_POOLED` | Restricted non-owner `NOBYPASSRLS` role, ideally the Neon pooler URL |
    | `CORS_ORIGINS` | Exact frontend origin, e.g. `https://habit-diary-web.onrender.com` |
    | `APP_URL` | Same frontend origin (used in password-reset links) |
-   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Real SMTP provider so password-reset emails are delivered |
+   | `SL_API_KEY`, `SL_FROM` | Sendliberty API key and verified sender (e.g. `Habit Diary <sender@gmail.com>`) so password-reset emails are delivered |
    | `PUSH_ENABLED`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | `true` + a fresh production VAPID pair from `npx web-push generate-vapid-keys` |
    | `AI_ENABLED`, `AI_API_KEY`, `AI_PROVIDER`, `AI_MODEL` | Optional AI assistant settings (for example Groq) |
 
@@ -160,7 +160,8 @@ subscriptions.
 ## Environment variables
 
 `.env.example` documents every variable. Only `DATABASE_URL` is required in
-development; production additionally requires `CORS_ORIGINS` and `SMTP_HOST`.
+development; production additionally requires `CORS_ORIGINS` and either
+`SL_API_KEY` + `SL_FROM` or `SMTP_HOST`.
 Invalid or missing configuration fails fast at startup with a readable list of
 issues (values are never printed). `.env` is git-ignored.
 
@@ -206,10 +207,12 @@ issues (values are never printed). `.env` is git-ignored.
 | `VAPID_SUBJECT` | unset | VAPID contact (`mailto:…` or `http(s)://…`); required when enabled |
 | `PUSH_DISPATCH_INTERVAL_SECONDS` | `60` | How often the server scans for due reminders (10–3600) |
 | `PUSH_DISPATCH_WINDOW_SECONDS` | `90` | Delivery window after each scheduled local reminder time (30–900) |
-| `SMTP_HOST` | unset | SMTP server; if unset in development the app uses an Ethereal test inbox. Required in production |
+| `SL_API_KEY` | unset | Sendliberty API key (`Authorization: Bearer …`); server-side only, never expose in frontend code |
+| `SL_FROM` | unset | Sendliberty sender, e.g. `Habit Diary <sender@gmail.com>`; must be set with `SL_API_KEY` and match a connected Gmail/Workspace account |
+| `SMTP_HOST` | unset | Optional SMTP fallback when Sendliberty is not configured; if unset in development the app uses an Ethereal test inbox. Production needs Sendliberty or `SMTP_HOST` |
 | `SMTP_PORT` | `587` | SMTP port (465 implies implicit TLS) |
 | `SMTP_USER` / `SMTP_PASS` | unset | SMTP credentials; `SMTP_PASS` is required if `SMTP_USER` is set |
-| `EMAIL_FROM` | `Habit Diary <noreply@habitdiary.app>` | Sender address |
+| `EMAIL_FROM` | `Habit Diary <noreply@habitdiary.app>` | Sender address for the SMTP fallback |
 | `TEST_DATABASE_URL` | unset | Used by `scripts/test-schema.sh` to target an existing disposable database |
 | `TEST_APP_ROLE` | unset | Required with `TEST_DATABASE_URL`: an existing non-owner `NOBYPASSRLS` role used for the RLS checks |
 
@@ -253,7 +256,8 @@ src/
 │   ├── habit-progress.js       # pure progress, streak and calendar derivation
 │   ├── http-errors.js          # body-parser errors -> AppError (400/413/415)
 │   ├── input-rules.js          # shared title/description/year/date/bool normalizers
-│   ├── mailer.js               # SMTP / Ethereal transport + password reset template
+│   ├── mailer.js               # Sendliberty-first email sender + SMTP fallback + password reset template
+│   ├── sendliberty.js          # Sendliberty POST /api/send client + error handling
 │   ├── pagination.js           # opaque offset cursors + { items, nextCursor }
 │   ├── password-policy.js      # 8-72 chars, lower/upper/digit/special rules
 │   ├── push.js                 # web-push (VAPID) sender wrapper, disabled unless PUSH_ENABLED
@@ -1178,7 +1182,8 @@ in the past, AI caps/retention, and validation of user input lengths.
   rate limiting across every endpoint (global, docs, `/v1`, auth, account
   reads/writes, export, notifications, AI per-user/per-IP/global minute/day
   caps, `429` envelope + `Retry-After`, 16 KB AI body cap). No `.env`,
-  database or SMTP is needed. It also asserts that every mounted route appears
+  database or SMTP is needed. Sendliberty email helper tests cover payload shape,
+  both HTML/text bodies, non-2xx errors and timeouts against a fake fetch. It also asserts that every mounted route appears
   in `/docs.json` with a summary, description, operation id, tag and responses,
   that `/docs` serves Swagger UI with its bundle reachable, and that
   `DOCS_ENABLED=false` disables both docs routes.

@@ -184,7 +184,13 @@ export function loadEnv() {
     }
   }
 
-  // ── SMTP ──────────────────────────────────────────────────────────────────
+  // ── Transactional email: Sendliberty (primary) + SMTP (optional fallback) ─
+  const slApiKey = String(raw.SL_API_KEY || "").trim() || null;
+  const slFrom = String(raw.SL_FROM || "").trim() || null;
+  if (Boolean(slApiKey) !== Boolean(slFrom)) {
+    errors.push("SL_API_KEY and SL_FROM must be set together");
+  }
+
   const smtpHost = raw.SMTP_HOST || null;
   const smtpPort = readInt("SMTP_PORT", 587, { min: 1, max: 65535 });
   const smtpUser = raw.SMTP_USER || null;
@@ -193,8 +199,8 @@ export function loadEnv() {
   if (smtpUser && !smtpPass) {
     errors.push("SMTP_PASS is required when SMTP_USER is set");
   }
-  if (nodeEnv === "production" && !smtpHost) {
-    errors.push("SMTP_HOST is required in production");
+  if (nodeEnv === "production" && !smtpHost && !(slApiKey && slFrom)) {
+    errors.push("Either SL_API_KEY and SL_FROM, or SMTP_HOST, is required in production");
   }
 
   if (errors.length > 0) {
@@ -241,6 +247,8 @@ export function loadEnv() {
     VAPID_SUBJECT: vapidSubject,
     PUSH_DISPATCH_INTERVAL_SECONDS: pushDispatchIntervalSeconds,
     PUSH_DISPATCH_WINDOW_SECONDS: pushDispatchWindowSeconds,
+    SL_API_KEY: slApiKey,
+    SL_FROM: slFrom,
     SMTP_HOST: smtpHost,
     SMTP_PORT: smtpPort,
     SMTP_USER: smtpUser,

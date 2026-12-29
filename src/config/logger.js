@@ -3,7 +3,7 @@ const SENSITIVE = new Set([
   "password", "passwordhash", "pass",
   "token", "tokenhash", "rawtoken",
   "authorization", "cookie", "setcookie",
-  "secret", "jwtsecret", "smtppass",
+  "secret", "jwtsecret", "smtppass", "apikey", "slapikey",
 ]);
 
 function normaliseKey(key) {
