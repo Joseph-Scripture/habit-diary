@@ -428,7 +428,9 @@ test("register sanitizes input, ignores unknown fields and does not return secre
   assert.equal(user.name, "Alice");
   assert.equal(user.role, undefined);
   assert.notEqual(user.passwordHash, PASSWORD);
-  assert.equal(app.mailer.sent.length, 0);
+  assert.equal(app.mailer.sent.length, 1);
+  assert.equal(app.mailer.sent[0].type, "welcome");
+  assert.equal(app.mailer.sent[0].to, "alice@example.com");
 
   // Optional name: blank becomes null; omitted also works.
   const blankName = await request(app.base, "/v1/auth/register", {
@@ -463,7 +465,8 @@ test("register rejects an existing email with 409 and never returns credentials"
     assert.equal(JSON.stringify(dup.data).includes("passwordHash"), false);
   }
   assert.equal(app.repo.users.size, 1);
-  assert.equal(app.mailer.sent.length, 0);
+  assert.equal(app.mailer.sent.length, 1);
+  assert.equal(app.mailer.sent[0].type, "welcome");
 });
 
 test("email verification endpoints are no longer mounted", async (t) => {
@@ -490,14 +493,19 @@ test("full HTTP flow: register is immediately active, login, me, account deletio
   });
   assert.equal(reg.res.status, 201);
   assert.equal(reg.data.user.email, "alice@example.com");
-  assert.equal(app.mailer.sent.length, 0);
+  assert.equal(app.mailer.sent.length, 1);
+  assert.equal(app.mailer.sent[0].type, "welcome");
 
   // No verification needed: the very next login succeeds.
   const login = await request(app.base, "/v1/auth/login", {
     body: { email: "ALICE@EXAMPLE.COM", password: PASSWORD },
-    headers: { origin: ORIGIN },
+    headers: { origin: ORIGIN, "user-agent": "E2E Browser/1.0" },
   });
   assert.equal(login.res.status, 200);
+  assert.equal(app.mailer.sent.length, 2);
+  assert.equal(app.mailer.sent[1].type, "login_notification");
+  assert.equal(app.mailer.sent[1].to, "alice@example.com");
+  assert.equal(app.mailer.sent[1].userAgent, "E2E Browser/1.0");
   const setCookie = login.res.headers.getSetCookie().find((c) => c.startsWith("session_token="));
   assert.ok(setCookie);
   assert.match(setCookie, /HttpOnly/);

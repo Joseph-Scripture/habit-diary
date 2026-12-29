@@ -5,7 +5,15 @@ import {
   SendlibertyError,
   sendEmailViaSendliberty,
 } from "../src/lib/sendliberty.js";
-import { buildPasswordResetEmail, sendEmail, sendPasswordResetEmail } from "../src/lib/mailer.js";
+import {
+  buildLoginNotificationEmail,
+  buildPasswordResetEmail,
+  buildWelcomeEmail,
+  sendEmail,
+  sendLoginNotificationEmail,
+  sendPasswordResetEmail,
+  sendWelcomeEmail,
+} from "../src/lib/mailer.js";
 
 function response({ ok = true, status = 200, statusText = "OK", body = "", headers = {} } = {}) {
   const headerMap = new Headers(headers);
@@ -93,6 +101,13 @@ test("password reset email uses Sendliberty with html and plain-text link", asyn
   assert.ok(payload.html.includes(`href="${expectedLink}"`));
   assert.ok(payload.text.includes("1 hour"));
   assert.ok(payload.html.includes("1 hour"));
+  // Styled responsive HTML with a button plus the visible fallback link.
+  assert.match(payload.html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
+  assert.match(payload.html, /max-width:600px/);
+  assert.match(payload.html, /font-family:-apple-system/);
+  assert.ok(payload.html.includes(">Reset password</a>"));
+  assert.ok(payload.html.includes("If the button doesn&#39;t work") || payload.html.includes("If the button doesn't work"));
+  assert.ok(payload.html.split(`href="${expectedLink}"`).length - 1 >= 2);
 });
 
 test("Sendliberty helper surfaces non-2xx status and API error message cleanly", async () => {
@@ -261,12 +276,81 @@ test("mailer selects Sendliberty first and rejects partial Sendliberty config", 
 
 test("buildPasswordResetEmail escapes html and formats the TTL", () => {
   const email = buildPasswordResetEmail(
-    { APP_URL: "https://app.example.com", PASSWORD_RESET_TTL_SECONDS: 7200 },
+    { APP_URL: "https://app.example.com/", PASSWORD_RESET_TTL_SECONDS: 7200 },
     "a&b",
+    { name: "<Alice>" },
   );
   assert.equal(email.subject, "Reset your Habit Diary password");
   assert.ok(email.text.includes("2 hours"));
+  assert.ok(email.text.includes("Hi <Alice>,"));
   assert.ok(email.text.includes("https://app.example.com/reset-password?token=a%26b"));
   assert.ok(email.html.includes("href=\"https://app.example.com/reset-password?token=a%26b\""));
+  assert.ok(email.html.includes("Hi &lt;Alice&gt;,"));
+  assert.equal(email.html.includes("<Alice>"), false);
   assert.equal(email.html.includes("a&b"), false);
+});
+
+test("welcome email has a clear responsive body and plain-text fallback", () => {
+  const email = buildWelcomeEmail(
+    { APP_URL: "https://app.example.com/" },
+    { name: "Alice & Bob" },
+  );
+  assert.equal(email.subject, "Welcome to Habit Diary");
+  assert.match(email.html, /<meta name="viewport"/);
+  assert.match(email.html, /max-width:600px/);
+  assert.ok(email.html.includes("Welcome to Habit Diary, Alice &amp; Bob!"));
+  assert.ok(email.html.includes(">Open Habit Diary</a>"));
+  assert.ok(email.html.includes("https://app.example.com"));
+  assert.ok(email.text.includes("Hi Alice & Bob,"));
+  assert.ok(email.text.includes("Your Habit Diary account is ready."));
+  assert.ok(email.text.includes("https://app.example.com"));
+  assert.equal(email.html.includes("<Alice>"), false);
+});
+
+test("login notification email includes time, escaped device and reset link", () => {
+  const time = new Date("2026-12-29T17:30:00.000Z");
+  const email = buildLoginNotificationEmail(
+    { APP_URL: "https://app.example.com" },
+    { name: "Alice", userAgent: "Device <script>alert(1)</script>", time },
+  );
+  assert.equal(email.subject, "New sign-in to your Habit Diary account");
+  assert.match(email.html, /<meta name="viewport"/);
+  assert.ok(email.html.includes("2026-12-29 17:30 UTC"));
+  assert.ok(email.html.includes("Device &lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.equal(email.html.includes("<script>"), false);
+  assert.ok(email.html.includes('href="https://app.example.com/forgot-password"'));
+  assert.ok(email.html.includes(">Reset your password</a>"));
+  assert.ok(email.text.includes("When: 2026-12-29 17:30 UTC"));
+  assert.ok(email.text.includes("Device: Device <script>alert(1)</script>"));
+  assert.ok(email.text.includes("https://app.example.com/forgot-password"));
+});
+
+test("welcome and login notification wrappers send through Sendliberty", async () => {
+  const sent = [];
+  const fakeFetch = async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    return response({ body: { success: true, messageId: "ok" } });
+  };
+  await sendWelcomeEmail({
+    env: baseEnv,
+    to: "alice@example.com",
+    name: "Alice",
+    fetchImpl: fakeFetch,
+  });
+  await sendLoginNotificationEmail({
+    env: baseEnv,
+    to: "alice@example.com",
+    name: "Alice",
+    userAgent: "TestBrowser/1.0",
+    time: new Date("2026-12-29T17:30:00.000Z"),
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].subject, "Welcome to Habit Diary");
+  assert.equal(sent[0].to, "alice@example.com");
+  assert.ok(sent[0].html.includes("Open Habit Diary"));
+  assert.ok(sent[0].text.includes("Your Habit Diary account is ready."));
+  assert.equal(sent[1].subject, "New sign-in to your Habit Diary account");
+  assert.ok(sent[1].html.includes("TestBrowser/1.0"));
+  assert.ok(sent[1].text.includes("2026-12-29 17:30 UTC"));
 });

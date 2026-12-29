@@ -29,7 +29,7 @@ test("password policy: 8-72 chars with lower, upper, digit and special character
   assert.equal(isStrongPassword(null), false);
 });
 
-test("register creates an active account immediately, hashes the password and sends no email", async () => {
+test("register creates an active account immediately, hashes the password and sends a welcome email", async () => {
   const { repo, mailer, service } = setup();
 
   const { user } = await service.register({
@@ -48,12 +48,26 @@ test("register creates an active account immediately, hashes the password and se
   assert.equal("emailVerifiedAt" in stored, false);
 
   // No verification step: login works right away.
-  const session = await service.login({ email: "ALICE@EXAMPLE.COM", password: PASSWORD });
+  const session = await service.login({
+    email: "ALICE@EXAMPLE.COM",
+    password: PASSWORD,
+    userAgent: "TestBrowser/1.0",
+  });
   assert.equal(session.rawToken.length, 64);
   const authenticated = await service.authenticateSession(session.rawToken);
   assert.equal(authenticated.email, "alice@example.com");
   assert.equal(authenticated.passwordHash, undefined);
-  assert.equal(mailer.sent.length, 0);
+
+  assert.equal(mailer.sent.length, 2);
+  const welcome = mailer.sent.find((m) => m.type === "welcome");
+  assert.equal(welcome.to, "alice@example.com");
+  assert.equal(welcome.name, "Alice");
+  assert.equal(welcome.env, testEnv);
+  const loginMail = mailer.sent.find((m) => m.type === "login_notification");
+  assert.equal(loginMail.to, "alice@example.com");
+  assert.equal(loginMail.name, "Alice");
+  assert.equal(loginMail.userAgent, "TestBrowser/1.0");
+  assert.ok(loginMail.time instanceof Date);
 });
 
 test("register rejects weak passwords with 422 fieldErrors and creates nothing", async () => {
@@ -94,7 +108,8 @@ test("register rejects an existing email (case-insensitive) with 409", async () 
     );
   }
   assert.equal(repo.users.size, 1);
-  assert.equal(mailer.sent.length, 0);
+  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent[0].type, "welcome");
 });
 
 test("register maps a concurrent unique-constraint violation to 409", async () => {
@@ -195,7 +210,7 @@ test("deleteAccount requires the right password and removes all user data", asyn
   const session = await service.login({ email: "alice@example.com", password: PASSWORD });
   const user = await repo.findUserByEmail("alice@example.com");
   await service.forgotPassword("alice@example.com");
-  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent.filter((m) => m.type === "password_reset").length, 1);
 
   await assert.rejects(
     service.deleteAccount({ userId: user.id, password: "Wrong-Password-1" }),
@@ -227,5 +242,22 @@ test("cleanupExpired purges expired sessions and used/expired resets but keeps u
 
   // Fresh state: users are not deleted by cleanup.
   assert.equal((await repo.findUserByEmail("alice@example.com"))?.email, "alice@example.com");
-  assert.equal(mailer.sent.length, 1);
+  assert.equal(mailer.sent.filter((m) => m.type === "password_reset").length, 1);
+});
+
+test("email transport failures never block register, login or forgotPassword", async () => {
+  const repo = new FakeAuthRepo();
+  const failingMailer = {
+    async sendWelcomeEmail() { throw new Error("welcome down"); },
+    async sendLoginNotificationEmail() { throw new Error("login mail down"); },
+    async sendPasswordResetEmail() { throw new Error("reset down"); },
+  };
+  const service = new AuthService(repo, testEnv, failingMailer);
+
+  const { user } = await service.register({ email: "alice@example.com", password: PASSWORD, name: "Alice" });
+  assert.equal(user.email, "alice@example.com");
+  const session = await service.login({ email: "alice@example.com", password: PASSWORD });
+  assert.equal(session.rawToken.length, 64);
+  await service.forgotPassword("alice@example.com");
+  assert.equal(repo.resets.size, 1);
 });

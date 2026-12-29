@@ -165,6 +165,8 @@ export function createFakeMailer() {
   return {
     sent,
     async sendPasswordResetEmail(args) { sent.push({ type: "password_reset", ...args }); },
+    async sendWelcomeEmail(args) { sent.push({ type: "welcome", ...args }); },
+    async sendLoginNotificationEmail(args) { sent.push({ type: "login_notification", ...args }); },
   };
 }
 

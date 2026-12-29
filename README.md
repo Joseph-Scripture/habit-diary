@@ -100,8 +100,8 @@ site** that proxies `/v1/*` to this API, keeping session cookies first-party.
    | `DATABASE_URL` | Owner/direct PostgreSQL URL (Prisma migrations run in the build) |
    | `DATABASE_URL_POOLED` | Restricted non-owner `NOBYPASSRLS` role, ideally the Neon pooler URL |
    | `CORS_ORIGINS` | Exact frontend origin, e.g. `https://habit-diary-web.onrender.com` |
-   | `APP_URL` | Same frontend origin (used in password-reset links) |
-   | `SL_API_KEY`, `SL_FROM` | Sendliberty API key and verified sender (e.g. `Habit Diary <sender@gmail.com>`) so password-reset emails are delivered |
+   | `APP_URL` | Same frontend origin (used in email links) |
+   | `SL_API_KEY`, `SL_FROM` | Sendliberty API key and verified sender (e.g. `Habit Diary <sender@gmail.com>`) so transactional emails are delivered |
    | `PUSH_ENABLED`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | `true` + a fresh production VAPID pair from `npx web-push generate-vapid-keys` |
    | `AI_ENABLED`, `AI_API_KEY`, `AI_PROVIDER`, `AI_MODEL` | Optional AI assistant settings (for example Groq) |
 
@@ -175,7 +175,7 @@ issues (values are never printed). `.env` is git-ignored.
 | `DOCS_ENABLED` | `true` | Serve Swagger UI at `/docs` and OpenAPI JSON at `/docs.json`; set `false` to hide docs (e.g. in production) |
 | `TRUST_PROXY` | `0` | Number of trusted reverse-proxy hops. Leave `0` when directly exposed; a higher value lets clients spoof `X-Forwarded-For` (which rate limiting keys on) |
 | `CORS_ORIGINS` | `http://localhost:5173` (required in production) | Comma-separated browser origins allowed with credentials |
-| `APP_URL` | `http://localhost:5173` | Base URL of the **web client** used to build password reset links in emails |
+| `APP_URL` | `http://localhost:5173` | Base URL of the **web client** used to build links in emails |
 | `SESSION_LIFETIME_SECONDS` | `2592000` (30 days) | Session lifetime, min 60 |
 | `PASSWORD_RESET_TTL_SECONDS` | `3600` (1 hour) | Reset token lifetime, min 60 |
 | `CLEANUP_INTERVAL_SECONDS` | `86400` (24 hours) | How often the server purges expired auth rows and old AI request metadata, min 60 |
@@ -256,7 +256,7 @@ src/
 │   ├── habit-progress.js       # pure progress, streak and calendar derivation
 │   ├── http-errors.js          # body-parser errors -> AppError (400/413/415)
 │   ├── input-rules.js          # shared title/description/year/date/bool normalizers
-│   ├── mailer.js               # Sendliberty-first email sender + SMTP fallback + password reset template
+│   ├── mailer.js               # Sendliberty-first sender + SMTP fallback + responsive email templates
 │   ├── sendliberty.js          # Sendliberty POST /api/send client + error handling
 │   ├── pagination.js           # opaque offset cursors + { items, nextCursor }
 │   ├── password-policy.js      # 8-72 chars, lower/upper/digit/special rules
@@ -490,11 +490,20 @@ Session handling:
 
 ### Email links and the frontend
 
-There is no email verification step: a new account can sign in immediately and
-registration never sends an email. The only auth email is the password reset
-link, which points at the web client, not the API:
+There is no email verification step: a new account can sign in immediately.
+Transactional emails are sent through Sendliberty (with both responsive HTML and
+plain-text bodies) when `SL_API_KEY` and `SL_FROM` are configured:
 
-- password reset: `{APP_URL}/reset-password?token=…`
+- sign-up: a welcome email with a link to `{APP_URL}`
+- sign-in: a security notification with the UTC time, device/user agent and a
+  link to `{APP_URL}/forgot-password`
+- forgot password: a reset email with a prominent button **and** the full URL
+  displayed as a fallback link, pointing at
+  `{APP_URL}/reset-password?token=…`
+
+Email delivery failures are logged without blocking registration, sign-in or
+the generic forgot-password response. Workers/render deployments must restart
+after changing email environment variables so the new values are loaded.
 
 The frontend page reads `token` from the query string and calls
 `POST /v1/auth/reset-password` with `{ "token", "password" }`, which avoids
@@ -1182,8 +1191,9 @@ in the past, AI caps/retention, and validation of user input lengths.
   rate limiting across every endpoint (global, docs, `/v1`, auth, account
   reads/writes, export, notifications, AI per-user/per-IP/global minute/day
   caps, `429` envelope + `Retry-After`, 16 KB AI body cap). No `.env`,
-  database or SMTP is needed. Sendliberty email helper tests cover payload shape,
-  both HTML/text bodies, non-2xx errors and timeouts against a fake fetch. It also asserts that every mounted route appears
+  database or SMTP is needed. Sendliberty email tests cover payload shape,
+  both HTML/text bodies, non-2xx errors, timeouts and the responsive welcome,
+  sign-in and password-reset templates. It also asserts that every mounted route appears
   in `/docs.json` with a summary, description, operation id, tag and responses,
   that `/docs` serves Swagger UI with its bundle reachable, and that
   `DOCS_ENABLED=false` disables both docs routes.

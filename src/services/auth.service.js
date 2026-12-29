@@ -54,15 +54,20 @@ export class AuthService {
     if (existing) throw emailTaken();
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    let user;
     try {
       // No email verification: the account is active immediately.
-      const user = await this.authRepo.createUser({ email: normalizedEmail, name: name || null, passwordHash });
-      return { user };
+      user = await this.authRepo.createUser({ email: normalizedEmail, name: name || null, passwordHash });
     } catch (err) {
       // A concurrent sign-up may have won the race on the unique email index.
       if (isUniqueViolation(err)) throw emailTaken();
       throw err;
     }
+
+    await this._sendEmailSafely("welcome email", { userId: user.id }, () =>
+      this.mailer.sendWelcomeEmail?.({ env: this.env, to: user.email, name: user.name }),
+    );
+    return { user };
   }
 
   // ── Login ─────────────────────────────────────────────────────────────────
@@ -75,7 +80,29 @@ export class AuthService {
       throw new AppError({ statusCode: 401, code: "invalid_credentials", message: "Invalid email or password." });
     }
 
-    return this._createSession(user.id, userAgent);
+    const session = await this._createSession(user.id, userAgent);
+    await this._sendEmailSafely("sign-in notification email", { userId: user.id }, () =>
+      this.mailer.sendLoginNotificationEmail?.({
+        env: this.env,
+        to: user.email,
+        name: user.name,
+        userAgent,
+        time: new Date(),
+      }),
+    );
+    return session;
+  }
+
+  async _sendEmailSafely(label, context, send) {
+    try {
+      await send();
+    } catch (err) {
+      logger.error(`Failed to send ${label}`, {
+        ...context,
+        detail: err?.message || String(err),
+        ...(err?.status ? { status: err.status } : {}),
+      });
+    }
   }
 
   async _createSession(userId, userAgent = null) {
@@ -108,11 +135,14 @@ export class AuthService {
     const expiresAt = new Date(Date.now() + this.env.PASSWORD_RESET_TTL_SECONDS * 1000);
     await this.authRepo.createPasswordReset({ userId: user.id, tokenHash, expiresAt });
 
-    try {
-      await this.mailer.sendPasswordResetEmail({ env: this.env, to: user.email, token: rawToken });
-    } catch (err) {
-      logger.error("Failed to send password reset email", { userId: user.id, message: err.message });
-    }
+    await this._sendEmailSafely("password reset email", { userId: user.id }, () =>
+      this.mailer.sendPasswordResetEmail?.({
+        env: this.env,
+        to: user.email,
+        token: rawToken,
+        name: user.name,
+      }),
+    );
   }
 
   // ── Reset password ────────────────────────────────────────────────────────
