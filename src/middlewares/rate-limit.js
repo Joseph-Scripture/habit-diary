@@ -21,7 +21,9 @@ function makeLimiter({
   details,
   keyGenerator,
   skipSuccessfulRequests = false,
+  skipFailedRequests = false,
   identifier,
+  store,
 }) {
   return rateLimit({
     windowMs,
@@ -29,8 +31,10 @@ function makeLimiter({
     standardHeaders: "draft-8",
     legacyHeaders: false,
     skipSuccessfulRequests,
+    skipFailedRequests,
     ...(identifier ? { identifier } : {}),
     ...(keyGenerator ? { keyGenerator } : {}),
+    ...(store ? { store } : {}),
     handler: (req, res, _next, options) => {
       const resetTime = req.rateLimit?.resetTime;
       const retryAfter = resetTime instanceof Date
@@ -63,8 +67,53 @@ function userKey(prefix) {
   );
 }
 
+function recipientKey(prefix) {
+  return (req) => {
+    const email = typeof req.body?.email === "string"
+      ? req.body.email.trim().toLowerCase().slice(0, 254)
+      : "";
+    return email ? `${prefix}:${email}` : `${prefix}:ip:${ipKeyGenerator(req.ip)}`;
+  };
+}
+
 function aiErrorDetails(window) {
   return { window };
+}
+
+// Calendar-month UTC reset (MemoryStore rejects windows above ~24.8 days).
+function createCalendarMonthStore() {
+  const counts = new Map();
+  return {
+    localKeys: true,
+    init(options) {
+      this.windowMs = options.windowMs;
+    },
+    async increment(key) {
+      const now = Date.now();
+      const d = new Date(now);
+      const resetTime = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
+      let entry = counts.get(key);
+      if (!entry || entry.resetTime.getTime() <= now) {
+        entry = { totalHits: 0, resetTime };
+        counts.set(key, entry);
+      }
+      entry.totalHits++;
+      return { totalHits: entry.totalHits, resetTime: entry.resetTime };
+    },
+    async decrement(key) {
+      const entry = counts.get(key);
+      if (entry && entry.totalHits > 0) entry.totalHits--;
+    },
+    async resetKey(key) {
+      counts.delete(key);
+    },
+    async resetAll() {
+      counts.clear();
+    },
+    shutdown() {
+      counts.clear();
+    },
+  };
 }
 
 /**
@@ -74,6 +123,11 @@ function aiErrorDetails(window) {
  * persisted per-user quotas and global spend caps in AiService.
  */
 export function createRateLimiters(env = {}) {
+  const emailGlobalMinute = configuredLimit(env, "EMAIL_HTTP_GLOBAL_LIMIT_PER_MINUTE", 20);
+  const emailGlobalDay = configuredLimit(env, "EMAIL_HTTP_GLOBAL_LIMIT_PER_DAY", 150);
+  const emailGlobalMonth = configuredLimit(env, "EMAIL_HTTP_GLOBAL_LIMIT_PER_MONTH", 3000);
+  const emailIpHour = configuredLimit(env, "EMAIL_HTTP_IP_LIMIT_PER_HOUR", 25);
+
   const aiGlobalMinute = configuredLimit(env, "AI_HTTP_GLOBAL_LIMIT_PER_MINUTE", 60);
   const aiGlobalDay = configuredLimit(env, "AI_HTTP_GLOBAL_LIMIT_PER_DAY", 300);
   const aiIpMinute = configuredLimit(env, "AI_HTTP_IP_LIMIT_PER_MINUTE", 20);
@@ -152,6 +206,64 @@ export function createRateLimiters(env = {}) {
       limit: 10,
       identifier: "auth-reset-password",
       message: "Too many password reset attempts. Please try again later.",
+    }),
+
+    // ── Email trigger limits (register/welcome, login/sign-in, forgot/reset) ──
+    // These only count successful responses (the ones that actually attempt to
+    // send an email) and sit alongside the request limiters above.
+    // Global caps protect the Sendliberty quota across rotating IPs/accounts.
+    emailGlobalMinute: makeLimiter({
+      windowMs: MINUTE,
+      limit: emailGlobalMinute,
+      identifier: "email-global-minute",
+      keyGenerator: () => "email:global",
+      skipFailedRequests: true,
+      message: "Too many emails requested. Please try again in a minute.",
+    }),
+    emailGlobalDay: makeLimiter({
+      windowMs: DAY,
+      limit: emailGlobalDay,
+      identifier: "email-global-day",
+      keyGenerator: () => "email:global",
+      skipFailedRequests: true,
+      message: "Daily email limit reached. Please try again later.",
+    }),
+    emailGlobalMonth: makeLimiter({
+      // Resets at the start of each UTC calendar month; the custom store keeps
+      // the actual resetTime. windowMs is only a fallback for Retry-After.
+      windowMs: 31 * DAY,
+      store: createCalendarMonthStore(),
+      limit: emailGlobalMonth,
+      identifier: "email-global-month",
+      keyGenerator: () => "email:global",
+      skipFailedRequests: true,
+      message: "Monthly email limit reached. Please try again later.",
+    }),
+    // Combined per-IP email ceiling shared by all three email-triggering routes.
+    emailIp: makeLimiter({
+      windowMs: HOUR,
+      limit: emailIpHour,
+      identifier: "email-ip-hour",
+      keyGenerator: (req) => `email-ip:${ipKeyGenerator(req.ip)}`,
+      skipFailedRequests: true,
+      message: "Too many emails requested from this network. Please try again later.",
+    }),
+    // Target-specific caps prevent inbox flooding even from many IPs.
+    emailLoginRecipient: makeLimiter({
+      windowMs: 15 * MINUTE,
+      limit: 5,
+      identifier: "email-login-recipient",
+      keyGenerator: recipientKey("email-login-recipient"),
+      skipFailedRequests: true,
+      message: "Too many sign-in notification emails requested for this account. Please try again later.",
+    }),
+    emailForgotRecipient: makeLimiter({
+      windowMs: 15 * MINUTE,
+      limit: 3,
+      identifier: "email-forgot-recipient",
+      keyGenerator: recipientKey("email-forgot-recipient"),
+      skipFailedRequests: true,
+      message: "Too many password reset emails requested for this address. Please try again later.",
     }),
     accountDelete: makeLimiter({
       windowMs: HOUR,

@@ -195,6 +195,10 @@ issues (values are never printed). `.env` is git-ignored.
 | `AI_HTTP_IP_LIMIT_PER_DAY` | `100` | In-memory per-IP AI HTTP ceiling per 24 h |
 | `AI_HTTP_USER_LIMIT_PER_MINUTE` | `12` | In-memory per-account AI HTTP ceiling per minute (after auth + validation) |
 | `AI_HTTP_USER_LIMIT_PER_DAY` | `30` | In-memory per-account AI HTTP ceiling per 24 h |
+| `EMAIL_HTTP_GLOBAL_LIMIT_PER_MINUTE` | `20` | In-memory global ceiling per minute across all email-triggering endpoints (below Sendliberty's 30/min limit) |
+| `EMAIL_HTTP_GLOBAL_LIMIT_PER_DAY` | `150` | In-memory global ceiling per 24 h across all email-triggering endpoints |
+| `EMAIL_HTTP_GLOBAL_LIMIT_PER_MONTH` | `3000` | In-memory global ceiling per 30 days; under Sendliberty's 3500/month Free quota |
+| `EMAIL_HTTP_IP_LIMIT_PER_HOUR` | `25` | Combined per-IP ceiling per hour across register, login and forgot-password |
 | `AI_DAILY_BUDGET_USD` | `1` | Global daily spend hard cap (UTC day) from `ai_requests.cost_usd`; at the cap calls return `503 ai_unavailable` |
 | `AI_MONTHLY_BUDGET_USD` | `10` | Global monthly spend hard cap (UTC month) |
 | `AI_PRICE_INPUT_PER_MILLION` | `0` | USD per million input tokens used to compute `cost_usd` (free tiers are 0; set real prices on a paid tier) |
@@ -437,6 +441,10 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
   | Login, per IP + email (failed attempts only) | 10 / 15 min |
   | Register per IP | 10 / hour |
   | Forgot password per IP | 5 / 15 min |
+  | Forgot-password email per recipient address | 3 / 15 min |
+  | Sign-in notification email per account address | 5 / 15 min |
+  | Combined email triggers per IP (register, login, forgot) | 25 / hour |
+  | Global email triggers across all endpoints | 20 / min, 150 / 24 h, 3000 / 30 days |
   | Reset password per IP | 10 / 15 min |
   | Account deletion per user | 5 / hour |
   | Account export per user | 10 / hour |
@@ -452,6 +460,15 @@ Swagger UI. The raw OpenAPI 3.0.3 document is served at **`GET /docs.json`**.
   a 16 KB JSON body cap. The AI HTTP limiters complement—not replace—the
   persisted `ai_requests` quotas, one-in-flight guard, spend caps, timeout,
   retry and schema validation in `AiService`.
+
+  Email-trigger limiters only count successful responses (the ones that attempt
+  a send) and are layered on **all three** email-producing endpoints:
+  `POST /v1/auth/register` (welcome), `POST /v1/auth/login` (sign-in alert) and
+  `POST /v1/auth/forgot-password` (reset). Per-recipient keys are normalized
+  email addresses, so rotating IPs cannot flood one inbox, while global
+  minute/day/month caps keep a distributed attacker from exhausting the
+  Sendliberty quota. When exceeded they return `429 rate_limited` with
+  `Retry-After`.
 
 ## Auth API (`/v1/auth`)
 
@@ -1190,7 +1207,8 @@ in the past, AI caps/retention, and validation of user input lengths.
   CSRF and CORS behaviour, production `__Host-` cookie + HSTS, comprehensive
   rate limiting across every endpoint (global, docs, `/v1`, auth, account
   reads/writes, export, notifications, AI per-user/per-IP/global minute/day
-  caps, `429` envelope + `Retry-After`, 16 KB AI body cap). No `.env`,
+  caps, email-trigger per-recipient/per-IP/global caps on register/login/forgot,
+  `429` envelope + `Retry-After`, 16 KB AI body cap). No `.env`,
   database or SMTP is needed. Sendliberty email tests cover payload shape,
   both HTML/text bodies, non-2xx errors, timeouts and the responsive welcome,
   sign-in and password-reset templates. It also asserts that every mounted route appears

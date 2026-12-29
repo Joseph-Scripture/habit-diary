@@ -64,8 +64,27 @@ export function createAuthRouter(authService, limiters) {
    *       429:
    *         $ref: '#/components/responses/RateLimited'
    */
-  router.post("/register", limiters.register, validate(...registerRules), ctrl.register);
-  router.post("/login", limiters.login, validate(...loginRules), ctrl.login);
+  router.post(
+    "/register",
+    limiters.emailGlobalMinute,
+    limiters.emailGlobalDay,
+    limiters.emailGlobalMonth,
+    limiters.emailIp,
+    limiters.register,
+    validate(...registerRules),
+    ctrl.register,
+  );
+  router.post(
+    "/login",
+    limiters.emailGlobalMinute,
+    limiters.emailGlobalDay,
+    limiters.emailGlobalMonth,
+    limiters.emailIp,
+    limiters.emailLoginRecipient,
+    limiters.login,
+    validate(...loginRules),
+    ctrl.login,
+  );
 
   /**
    * @openapi
@@ -101,7 +120,17 @@ export function createAuthRouter(authService, limiters) {
    *       429:
    *         $ref: '#/components/responses/RateLimited'
    */
-  router.post("/forgot-password", limiters.forgotPassword, validate(...forgotPasswordRules), ctrl.forgotPassword);
+  router.post(
+    "/forgot-password",
+    limiters.emailGlobalMinute,
+    limiters.emailGlobalDay,
+    limiters.emailGlobalMonth,
+    limiters.emailIp,
+    limiters.emailForgotRecipient,
+    limiters.forgotPassword,
+    validate(...forgotPasswordRules),
+    ctrl.forgotPassword,
+  );
 
   /**
    * @openapi

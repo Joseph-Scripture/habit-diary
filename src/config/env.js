@@ -166,6 +166,12 @@ export function loadEnv() {
   const aiHttpUserLimitPerMinute = readInt("AI_HTTP_USER_LIMIT_PER_MINUTE", 12, { min: 1, max: 1_000_000 });
   const aiHttpUserLimitPerDay = readInt("AI_HTTP_USER_LIMIT_PER_DAY", 30, { min: 1, max: 1_000_000 });
 
+  // In-memory email-trigger caps protect the Sendliberty quota across endpoints.
+  const emailHttpGlobalLimitPerMinute = readInt("EMAIL_HTTP_GLOBAL_LIMIT_PER_MINUTE", 20, { min: 1, max: 1_000_000 });
+  const emailHttpGlobalLimitPerDay = readInt("EMAIL_HTTP_GLOBAL_LIMIT_PER_DAY", 150, { min: 1, max: 1_000_000 });
+  const emailHttpGlobalLimitPerMonth = readInt("EMAIL_HTTP_GLOBAL_LIMIT_PER_MONTH", 3000, { min: 1, max: 10_000_000 });
+  const emailHttpIpLimitPerHour = readInt("EMAIL_HTTP_IP_LIMIT_PER_HOUR", 25, { min: 1, max: 1_000_000 });
+
   // ── Web Push notifications (optional; disabled by default) ────────────────
   const pushEnabled = parseBool("PUSH_ENABLED", false);
   const vapidPublicKey = raw.VAPID_PUBLIC_KEY ? String(raw.VAPID_PUBLIC_KEY).trim() : null;
@@ -240,6 +246,10 @@ export function loadEnv() {
     AI_HTTP_IP_LIMIT_PER_DAY: aiHttpIpLimitPerDay,
     AI_HTTP_USER_LIMIT_PER_MINUTE: aiHttpUserLimitPerMinute,
     AI_HTTP_USER_LIMIT_PER_DAY: aiHttpUserLimitPerDay,
+    EMAIL_HTTP_GLOBAL_LIMIT_PER_MINUTE: emailHttpGlobalLimitPerMinute,
+    EMAIL_HTTP_GLOBAL_LIMIT_PER_DAY: emailHttpGlobalLimitPerDay,
+    EMAIL_HTTP_GLOBAL_LIMIT_PER_MONTH: emailHttpGlobalLimitPerMonth,
+    EMAIL_HTTP_IP_LIMIT_PER_HOUR: emailHttpIpLimitPerHour,
     CORS_ORIGINS: corsOrigins,
     PUSH_ENABLED: pushEnabled,
     VAPID_PUBLIC_KEY: vapidPublicKey,

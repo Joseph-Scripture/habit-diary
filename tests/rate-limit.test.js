@@ -18,12 +18,13 @@ async function start(overrides = {}) {
   const habitRepo = overrides.habitRepo || new FakeHabitRepo();
   const journalRepo = overrides.journalRepo || new FakeJournalRepo();
   const aiRequestRepo = overrides.aiRequestRepo || new FakeAiRequestRepo();
+  const mailer = overrides.mailer || createFakeMailer();
   const env = { ...testEnv, ...(overrides.env || {}) };
   const app = createApp({
     db: stubDb,
     env,
     corsOrigins: env.CORS_ORIGINS,
-    mailer: createFakeMailer(),
+    mailer,
     authRepository: repo,
     habitRepository: habitRepo,
     goalRepository: habitRepo,
@@ -40,6 +41,7 @@ async function start(overrides = {}) {
     base,
     repo,
     habitRepo,
+    mailer,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
@@ -315,4 +317,109 @@ test("AI request bodies have a strict 16 KB size cap", async (t) => {
   });
   assert.equal(tooLarge.res.status, 413);
   assert.equal(tooLarge.data.error.code, "payload_too_large");
+});
+
+test("forgot-password emails are capped per recipient address", async (t) => {
+  const repo = new FakeAuthRepo();
+  await seedUser(repo, "alice@example.com");
+  const app = await start({ repo });
+  t.after(() => app.close());
+
+  for (let i = 1; i <= 3; i++) {
+    const res = await request(app.base, "/v1/auth/forgot-password", {
+      body: { email: "ALICE@example.com" },
+    });
+    assert.equal(res.res.status, 200, `reset request ${i}`);
+  }
+  const limited = await request(app.base, "/v1/auth/forgot-password", {
+    body: { email: "alice@example.com" },
+  });
+  assert.equal(limited.res.status, 429);
+  assert.equal(limited.data.error.code, "rate_limited");
+  assert.match(limited.data.error.message, /password reset emails requested for this address/);
+  assert.ok(Number(limited.res.headers.get("retry-after")) >= 1);
+  assert.equal(app.mailer.sent.filter((m) => m.type === "password_reset").length, 3);
+});
+
+test("login notification emails are capped per account address", async (t) => {
+  const repo = new FakeAuthRepo();
+  await seedUser(repo, "alice@example.com");
+  const app = await start({ repo });
+  t.after(() => app.close());
+
+  for (let i = 1; i <= 5; i++) {
+    const res = await request(app.base, "/v1/auth/login", {
+      body: { email: "alice@example.com", password: "Correct-Horse-9" },
+    });
+    assert.equal(res.res.status, 200, `login ${i}`);
+  }
+  const limited = await request(app.base, "/v1/auth/login", {
+    body: { email: "alice@example.com", password: "Correct-Horse-9" },
+  });
+  assert.equal(limited.res.status, 429);
+  assert.equal(limited.data.error.code, "rate_limited");
+  assert.match(limited.data.error.message, /sign-in notification emails requested for this account/);
+  assert.ok(Number(limited.res.headers.get("retry-after")) >= 1);
+  assert.equal(app.mailer.sent.filter((m) => m.type === "login_notification").length, 5);
+});
+
+test("global email minute cap is shared across register and forgot-password", async (t) => {
+  const repo = new FakeAuthRepo();
+  await seedUser(repo, "alice@example.com");
+  const app = await start({
+    repo,
+    env: { EMAIL_HTTP_GLOBAL_LIMIT_PER_MINUTE: 1 },
+  });
+  t.after(() => app.close());
+
+  const registered = await request(app.base, "/v1/auth/register", {
+    body: { email: "new@example.com", password: "Correct-Horse-9", name: "New User" },
+  });
+  assert.equal(registered.res.status, 201);
+  assert.equal(app.mailer.sent.length, 1);
+  assert.equal(app.mailer.sent[0].type, "welcome");
+
+  const limited = await request(app.base, "/v1/auth/forgot-password", {
+    body: { email: "alice@example.com" },
+  });
+  assert.equal(limited.res.status, 429);
+  assert.equal(limited.data.error.code, "rate_limited");
+  assert.match(limited.data.error.message, /Too many emails requested/);
+  assert.ok(Number(limited.res.headers.get("retry-after")) >= 1);
+  assert.equal(app.mailer.sent.length, 1);
+});
+
+test("combined per-IP email cap spans login and forgot-password", async (t) => {
+  const repo = new FakeAuthRepo();
+  await seedUser(repo, "alice@example.com");
+  await seedUser(repo, "bob@example.com");
+  const app = await start({
+    repo,
+    env: {
+      EMAIL_HTTP_GLOBAL_LIMIT_PER_MINUTE: 100,
+      EMAIL_HTTP_GLOBAL_LIMIT_PER_DAY: 1000,
+      EMAIL_HTTP_GLOBAL_LIMIT_PER_MONTH: 10000,
+      EMAIL_HTTP_IP_LIMIT_PER_HOUR: 2,
+    },
+  });
+  t.after(() => app.close());
+
+  const forgot = await request(app.base, "/v1/auth/forgot-password", {
+    body: { email: "alice@example.com" },
+  });
+  assert.equal(forgot.res.status, 200);
+
+  const firstLogin = await request(app.base, "/v1/auth/login", {
+    body: { email: "alice@example.com", password: "Correct-Horse-9" },
+  });
+  assert.equal(firstLogin.res.status, 200);
+
+  const limited = await request(app.base, "/v1/auth/login", {
+    body: { email: "bob@example.com", password: "Correct-Horse-9" },
+  });
+  assert.equal(limited.res.status, 429);
+  assert.equal(limited.data.error.code, "rate_limited");
+  assert.match(limited.data.error.message, /from this network/);
+  assert.ok(Number(limited.res.headers.get("retry-after")) >= 1);
+  assert.equal(app.mailer.sent.length, 2);
 });
