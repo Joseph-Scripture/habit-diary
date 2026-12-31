@@ -18,6 +18,8 @@
     "db:reset": "prisma migrate reset",
     "db:drift": "prisma migrate diff --from-config-datasource --to-schema=prisma/schema.prisma --exit-code",
     "db:cleanup": "node scripts/cleanup-expired.js",
+    "admin:grant": "node scripts/set-user-role.js --role admin",
+    "admin:revoke": "node scripts/set-user-role.js --role user",
     "postinstall": "prisma generate"
   },
   "dependencies": {

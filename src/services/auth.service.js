@@ -90,7 +90,18 @@ export class AuthService {
         time: new Date(),
       }),
     );
-    return session;
+    return {
+      ...session,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        timezone: user.timezone,
+        locale: user.locale,
+        role: user.role,
+        createdAt: user.createdAt,
+      },
+    };
   }
 
   async _sendEmailSafely(label, context, send) {

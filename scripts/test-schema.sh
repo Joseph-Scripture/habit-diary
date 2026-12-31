@@ -107,9 +107,12 @@ run_ok "seed users (defaults applied)" \
   "INSERT INTO users (id, email) VALUES ('$U1', 'a@example.com');
    INSERT INTO users (id, email, timezone, locale) VALUES ('$U2', 'b@example.com', 'Europe/Paris', 'fr');"
 
-run_val "defaults: Africa/Douala + en" \
-  "SELECT timezone || '/' || locale::text FROM users WHERE id = '$U1'" \
-  "Africa/Douala/en"
+run_val "defaults: Africa/Douala + en + user role" \
+  "SELECT timezone || '/' || locale::text || '/' || role::text FROM users WHERE id = '$U1'" \
+  "Africa/Douala/en/user"
+run_err "unsupported role rejected by enum type" \
+  "UPDATE users SET role = 'superuser' WHERE id = '$U1'" \
+  "invalid input value for enum user_role"
 
 run_err "invalid timezone on update" \
   "UPDATE users SET timezone = 'Not/AZone' WHERE id = '$U1'" \
@@ -394,8 +397,8 @@ run_val "account deletion cascades to goals, milestones, journal, AI requests, s
 # All tenant operations below run as the non-owner NOBYPASSRLS runtime role,
 # with app.current_user_id set transaction-locally (or absent pre-auth).
 
-run_val "RLS enabled on every tenant table" \
-  "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND rowsecurity" "16"
+run_val "RLS enabled on every tenant table and request_metrics" \
+  "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND rowsecurity" "17"
 run_val "runtime role is restricted and owns no tables" \
   "SELECT (NOT r.rolsuper AND NOT r.rolbypassrls)::text || '|' ||
           (SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner = '$APP_ROLE')
@@ -404,8 +407,17 @@ run_val "RLS helper and privileged functions are not executable by PUBLIC" \
   "SELECT NOT has_function_privilege('pg_monitor', 'auth_find_user_by_email(text)', 'EXECUTE')
       AND NOT has_function_privilege('pg_monitor', 'auth_purge_expired(timestamptz)', 'EXECUTE')
       AND NOT has_function_privilege('pg_monitor', 'app_current_user_id()', 'EXECUTE')
+      AND NOT has_function_privilege('pg_monitor', 'request_metrics_record(jsonb)', 'EXECUTE')
+      AND NOT has_function_privilege('pg_monitor', 'admin_overview(text, timestamptz)', 'EXECUTE')
+      AND NOT has_function_privilege('pg_monitor', 'request_metrics_purge(timestamptz)', 'EXECUTE')
       AND has_function_privilege('$APP_ROLE', 'auth_find_user_by_email(text)', 'EXECUTE')
-      AND has_function_privilege('$APP_ROLE', 'app_is_goal_owner(integer)', 'EXECUTE')" "t"
+      AND has_function_privilege('$APP_ROLE', 'app_is_goal_owner(integer)', 'EXECUTE')
+      AND has_function_privilege('$APP_ROLE', 'request_metrics_record(jsonb)', 'EXECUTE')
+      AND has_function_privilege('$APP_ROLE', 'admin_overview(text, timestamptz)', 'EXECUTE')
+      AND has_function_privilege('$APP_ROLE', 'request_metrics_purge(timestamptz)', 'EXECUTE')" "t"
+run_as_app_err "runtime role has no direct table access to request_metrics" \
+  "SELECT count(*) FROM request_metrics" \
+  "permission denied"
 
 run_ok "seed two tenants for RLS checks" \
   "BEGIN;
@@ -576,13 +588,13 @@ run_as_app_val "own rows allow insert, select, update and delete under context" 
    COMMIT;" $'Own updated\nOwn task updated\n0'
 
 run_as_app_val "pre-auth email lookup works without tenant context" \
-  "SELECT id::text || '|' || email || '|' || coalesce(name, '') || '|' || coalesce(password_hash, '')
+  "SELECT id::text || '|' || email || '|' || coalesce(name, '') || '|' || coalesce(password_hash, '') || '|' || role::text
    FROM auth_find_user_by_email('rls-a@example.com')" \
-  "$U3|rls-a@example.com|RLS A|hash-a"
+  "$U3|rls-a@example.com|RLS A|hash-a|user"
 run_as_app_val "session token lookup works without tenant context" \
-  "SELECT user_id::text || '|' || email || '|' || timezone || '|' || (created_at IS NOT NULL)::text
+  "SELECT user_id::text || '|' || email || '|' || timezone || '|' || role::text || '|' || (created_at IS NOT NULL)::text
    FROM auth_find_session(repeat('3',64))" \
-  "$U3|rls-a@example.com|Africa/Douala|true"
+  "$U3|rls-a@example.com|Africa/Douala|user|true"
 run_as_app_val "password reset token lookup works without tenant context" \
   "SELECT user_id::text || '|' || (used_at IS NULL)::text
    FROM auth_find_password_reset(repeat('c',64))" \
@@ -614,6 +626,51 @@ run_val "auth purge keeps active sessions and resets for both tenants" \
           (SELECT count(*) FROM password_resets
            WHERE token_hash IN (repeat('c',64), repeat('d',64), repeat('e',64), repeat('2',64), repeat('1',64)))" \
   "2|2"
+
+# --- request metrics + admin overview ---------------------------------------
+run_ok "seed an admin account and session" \
+  "INSERT INTO users (id, email, name, role) VALUES
+     ('55555555-5555-4555-8555-555555555556', 'admin@example.com', 'Admin', 'admin');
+   INSERT INTO sessions (token_hash, user_id, expires_at) VALUES
+     (repeat('7',64), '55555555-5555-4555-8555-555555555556', now() + interval '1 day'),
+     (repeat('8',64), '$U3', now() + interval '1 day');"
+run_as_app_val "metrics batch upsert merges duplicate keys and accumulates" \
+  "SELECT request_metrics_record('[
+     {\"bucketStart\":\"2026-12-28T08:00:30Z\",\"network\":\"203.0.113.0/24\",\"requests\":3},
+     {\"bucketStart\":\"2026-12-28T08:00:30Z\",\"network\":\"203.0.113.0/24\",\"requests\":2},
+     {\"bucketStart\":\"2026-12-28T07:59:50Z\",\"network\":\"2001:db8::/64\",\"requests\":4},
+     {\"bucketStart\":\"2026-12-28T07:58:00Z\",\"network\":\"203.0.113.0/24\",\"requests\":1}
+   ]'::jsonb);
+   SELECT request_metrics_record('[{\"bucketStart\":\"2026-12-28T08:00:30Z\",\"network\":\"203.0.113.0/24\",\"requests\":1}]'::jsonb);" \
+  $'3\n1'
+run_as_app_err "metrics batch rejects non-array input" \
+  "SELECT request_metrics_record('{}'::jsonb)" \
+  "must be a JSON array"
+run_as_app_val "admin overview returns rolling totals, networks and 60-minute series" \
+  "SELECT (o ->> 'usersTotal') || '|' || (o ->> 'requestsLastMinute') || '|' ||
+          (o ->> 'activeNetworks') || '|' ||
+          (o -> 'networks' -> 0 ->> 'network') || ':' ||
+          (o -> 'networks' -> 0 ->> 'requests') || '|' ||
+          jsonb_array_length(o -> 'requestsPerMinute') || '|' ||
+          (o -> 'requestsPerMinute' -> 59 ->> 'requests') || '|' ||
+          (o -> 'requestsPerMinute' -> 59 ->> 'minute') || '|' ||
+          length(o ->> 'generatedAt')
+   FROM admin_overview(repeat('7',64), '2026-12-28T08:00:35Z'::timestamptz) AS o" \
+  "4|10|2|203.0.113.0/24:6|60|6|2026-12-28T08:00:00Z|24"
+run_as_app_err "admin overview rejects a non-admin session" \
+  "SELECT admin_overview(repeat('8',64), '2026-12-28T08:00:35Z'::timestamptz)" \
+  "admin access required"
+run_as_app_err "admin overview rejects an unknown session token" \
+  "SELECT admin_overview(repeat('0',64), '2026-12-28T08:00:35Z'::timestamptz)" \
+  "admin access required"
+run_as_app_err "admin overview rejects an expired admin session" \
+  "SELECT admin_overview(repeat('7',64), now() + interval '30 days')" \
+  "admin access required"
+run_as_app_val "metrics purge removes only buckets older than the cutoff" \
+  "SELECT request_metrics_purge('2026-12-28T07:59:00Z'::timestamptz);
+   SELECT jsonb_array_length(admin_overview(repeat('7',64), '2026-12-28T08:00:35Z'::timestamptz) -> 'networks');" \
+  $'1\n2'
+
 run_as_app_val "AI retention purge runs globally in bounded batches" \
   "SELECT retention_purge_ai_requests(now() - interval '30 days', 1);
    SELECT retention_purge_ai_requests(now() - interval '30 days', 1);

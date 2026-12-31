@@ -31,6 +31,10 @@ async function start(overrides = {}) {
     aiRequestRepository: aiRequestRepo,
     aiProvider: overrides.aiProvider,
     aiService: overrides.aiService,
+    adminRepository: overrides.adminRepository,
+    adminService: overrides.adminService,
+    requestMetricsRepository: overrides.requestMetricsRepository,
+    requestMetricsService: overrides.requestMetricsService,
   });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -422,11 +426,11 @@ test("register sanitizes input, ignores unknown fields and does not return secre
   assert.equal(ok.data.user.email, "alice@example.com");
   assert.equal(ok.data.user.name, "Alice");
   assert.equal(ok.data.user.passwordHash, undefined);
-  assert.equal(ok.data.user.role, undefined);
+  assert.equal(ok.data.user.role, "user");
   const user = await app.repo.findUserByEmail("alice@example.com");
   assert.ok(user);
   assert.equal(user.name, "Alice");
-  assert.equal(user.role, undefined);
+  assert.equal(user.role, "user");
   assert.notEqual(user.passwordHash, PASSWORD);
   assert.equal(app.mailer.sent.length, 1);
   assert.equal(app.mailer.sent[0].type, "welcome");
@@ -502,6 +506,9 @@ test("full HTTP flow: register is immediately active, login, me, account deletio
     headers: { origin: ORIGIN, "user-agent": "E2E Browser/1.0" },
   });
   assert.equal(login.res.status, 200);
+  assert.equal(login.data.user.email, "alice@example.com");
+  assert.equal(login.data.user.role, "user");
+  assert.equal(login.data.user.passwordHash, undefined);
   assert.equal(app.mailer.sent.length, 2);
   assert.equal(app.mailer.sent[1].type, "login_notification");
   assert.equal(app.mailer.sent[1].to, "alice@example.com");
@@ -518,6 +525,7 @@ test("full HTTP flow: register is immediately active, login, me, account deletio
   assert.equal(me.res.status, 200);
   assert.equal(me.data.user.email, "alice@example.com");
   assert.equal(me.data.user.name, "Alice");
+  assert.equal(me.data.user.role, "user");
   assert.equal(me.data.user.passwordHash, undefined);
   assert.equal(me.data.user.emailVerifiedAt, undefined);
   assert.equal(me.data.user.updatedAt, undefined);
@@ -547,6 +555,120 @@ test("full HTTP flow: register is immediately active, login, me, account deletio
 
   const afterDelete = await request(app.base, "/v1/auth/me", { method: "GET", cookie });
   assert.equal(afterDelete.res.status, 401);
+});
+
+test("admin overview enforces the persisted admin role and admin traffic is excluded from metrics", async (t) => {
+  const recordedIps = [];
+  const metrics = { record: (ip) => recordedIps.push(ip) };
+  const seenTokenHashes = [];
+  const overview = {
+    generatedAt: "2026-12-30T12:00:00.000Z",
+    usersTotal: 1,
+    requestsLastMinute: 12,
+    activeNetworks: 2,
+    requestsPerMinute: [{ minute: "2026-12-30T12:00:00Z", requests: 12 }],
+    networks: [
+      { network: "203.0.113.0/24", requests: 7 },
+      { network: "2001:db8::/64", requests: 5 },
+    ],
+  };
+  const adminService = {
+    async getOverview({ sessionTokenHash }) {
+      seenTokenHashes.push(sessionTokenHash);
+      return overview;
+    },
+  };
+  const app = await start({ adminService, requestMetricsService: metrics });
+  t.after(() => app.close());
+
+  const { cookie } = await registerAndLogin(app.base);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(recordedIps.length >= 2, "register/login API calls should be tracked");
+
+  const waitForFinish = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  // Unauthenticated and normal users are rejected before reaching the service.
+  let before = recordedIps.length;
+  const unauth = await request(app.base, "/v1/admin/overview", { method: "GET" });
+  assert.equal(unauth.res.status, 401);
+  assert.equal(unauth.data.error.code, "unauthenticated");
+
+  const normal = await request(app.base, "/v1/admin/overview", { method: "GET", cookie });
+  assert.equal(normal.res.status, 403);
+  assert.equal(normal.data.error.code, "forbidden");
+  assert.equal(seenTokenHashes.length, 0);
+  await waitForFinish();
+  assert.equal(recordedIps.length, before, "admin routes must not be counted");
+
+  // Promotion is picked up by the existing session on the next request.
+  const user = await app.repo.findUserByEmail("alice@example.com");
+  user.role = "admin";
+  const ok = await request(app.base, "/v1/admin/overview", { method: "GET", cookie });
+  assert.equal(ok.res.status, 200);
+  assert.deepEqual(ok.data, overview);
+  assert.equal(seenTokenHashes.length, 1);
+  assert.match(seenTokenHashes[0], /^[a-f0-9]{64}$/);
+  await waitForFinish();
+  assert.equal(recordedIps.length, before, "allowed admin requests must not be counted");
+
+  // Demotion also applies immediately to the same session cookie.
+  user.role = "user";
+  const demoted = await request(app.base, "/v1/admin/overview", { method: "GET", cookie });
+  assert.equal(demoted.res.status, 403);
+
+  // Regular API traffic, including failed requests, is counted; health checks,
+  // docs and CORS preflights are not.
+  before = recordedIps.length;
+  const me = await request(app.base, "/v1/auth/me", { method: "GET", cookie });
+  assert.equal(me.res.status, 200);
+  const missing = await request(app.base, "/v1/not-a-route", { method: "GET" });
+  assert.equal(missing.res.status, 404);
+  const health = await request(app.base, "/healthz", { method: "GET" });
+  assert.equal(health.res.status, 200);
+  const docs = await request(app.base, "/docs.json", { method: "GET" });
+  assert.equal(docs.res.status, 200);
+  const preflight = await fetch(`${app.base}/v1/auth/login`, {
+    method: "OPTIONS",
+    headers: { Origin: ORIGIN, "Access-Control-Request-Method": "POST" },
+  });
+  assert.equal(preflight.status, 204);
+  await waitForFinish();
+  assert.equal(recordedIps.length, before + 2);
+  assert.ok(recordedIps.slice(before).every((ip) => typeof ip === "string" && ip.length > 0));
+
+  // Rate-limited API requests are still counted (metrics attach before the
+  // limiters). The per-recipient forgot-password limiter allows three per window.
+  before = recordedIps.length;
+  let limitedStatus = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const attempt = await request(app.base, "/v1/auth/forgot-password", {
+      body: { email: "nobody@example.com" },
+      headers: { origin: ORIGIN },
+    });
+    limitedStatus = attempt.res.status;
+    if (i < 3) assert.equal(attempt.res.status, 200);
+  }
+  assert.equal(limitedStatus, 429);
+  await waitForFinish();
+  assert.equal(recordedIps.length, before + 4);
+
+  // A database-side authorization race is translated to the same 403.
+  const racing = await start({
+    adminService: {
+      async getOverview() {
+        const err = new Error("admin access required");
+        err.code = "42501";
+        throw err;
+      },
+    },
+    requestMetricsService: { record: () => {} },
+  });
+  t.after(() => racing.close());
+  const racingLogin = await registerAndLogin(racing.base);
+  (await racing.repo.findUserByEmail("alice@example.com")).role = "admin";
+  const raced = await request(racing.base, "/v1/admin/overview", { method: "GET", cookie: racingLogin.cookie });
+  assert.equal(raced.res.status, 403);
+  assert.equal(raced.data.error.code, "forbidden");
 });
 
 test("logout and logout-all revoke sessions and clear the cookie", async (t) => {
@@ -635,7 +757,7 @@ test("profile endpoints require authentication and persist profile/preferences u
   assert.equal(patch.data.user.locale, "fr");
   assert.equal(patch.data.user.email, "alice@example.com");
   assert.equal(patch.data.user.passwordHash, undefined);
-  assert.equal(patch.data.user.role, undefined);
+  assert.equal(patch.data.user.role, "user");
 
   const after = await request(app.base, "/v1/me", { method: "GET", cookie: aliceCookie });
   assert.equal(after.res.status, 200);
@@ -823,10 +945,12 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     "AI",
     "Insights",
     "Notifications",
+    "Admin",
   ]);
 
   const expected = {
     "get /healthz": "Check API and database health",
+    "get /v1/admin/overview": "Admin dashboard overview",
     "post /v1/auth/register": "Register a new account",
     "post /v1/auth/forgot-password": "Request a password reset link",
     "post /v1/auth/reset-password": "Reset the password with a reset token",
@@ -957,6 +1081,7 @@ test("Swagger UI and OpenAPI spec document every mounted endpoint", async (t) =>
     ["/v1/notifications/preferences", "patch"],
     ["/v1/notifications/subscriptions", "post"],
     ["/v1/notifications/subscriptions/{id}", "delete"],
+    ["/v1/admin/overview", "get"],
   ]) {
     assert.deepEqual(spec.paths[path][method].security, [{ sessionCookie: [] }], `${method} ${path}`);
   }

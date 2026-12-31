@@ -1,4 +1,4 @@
-const PROFILE_FIELDS = ["id", "email", "name", "timezone", "locale", "createdAt"];
+const PROFILE_FIELDS = ["id", "email", "name", "timezone", "locale", "role", "createdAt"];
 
 function publicProfile(user) {
   const out = {};

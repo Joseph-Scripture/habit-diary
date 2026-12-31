@@ -32,6 +32,13 @@ enum CheckInStatus {
   @@map("check_in_status")
 }
 
+enum UserRole {
+  user
+  admin
+
+  @@map("user_role")
+}
+
 model User {
   id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email             String    @unique
@@ -39,6 +46,7 @@ model User {
   passwordHash      String?   @map("password_hash")
   timezone          String    @default("Africa/Douala")
   locale            Locale    @default(en)
+  role              UserRole  @default(user)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -307,4 +315,17 @@ model AiRequest {
   @@index([userId, kind, createdAt])
   @@index([createdAt])
   @@map("ai_requests")
+}
+
+// Aggregated API traffic for the admin dashboard. Rows are written and read
+// only through SECURITY DEFINER functions; the runtime role has no table
+// privileges. `network` is masked (IPv4 /24, IPv6 /64), never a raw IP.
+model RequestMetric {
+  bucketStart DateTime @map("bucket_start") @db.Timestamptz(6)
+  network     String
+  requests    Int
+
+  @@id([bucketStart, network])
+  @@index([bucketStart])
+  @@map("request_metrics")
 }

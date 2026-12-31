@@ -6,18 +6,27 @@ export class RetentionService {
   constructor(
     authRepo,
     aiRequestRepo,
-    { retentionDays = DEFAULT_RETENTION_DAYS, batchSize = DEFAULT_BATCH_SIZE, now = () => new Date() } = {},
+    {
+      retentionDays = DEFAULT_RETENTION_DAYS,
+      batchSize = DEFAULT_BATCH_SIZE,
+      now = () => new Date(),
+      metricsRepository = null,
+      metricsRetentionDays = 30,
+    } = {},
   ) {
     this.authRepo = authRepo;
     this.aiRequestRepo = aiRequestRepo;
     this.retentionDays = retentionDays;
     this.batchSize = batchSize;
     this.now = now;
+    this.metricsRepository = metricsRepository;
+    this.metricsRetentionDays = metricsRetentionDays;
   }
 
-  // Idempotent maintenance run: expired auth rows plus AI request metadata
-  // older than the configured retention window (default 180 days). Returns
-  // counts only; callers log the counts and never row contents.
+  // Idempotent maintenance run: expired auth rows, AI request metadata older
+  // than its configured window, and request metric buckets when a metrics
+  // repository is wired. Returns counts only; callers log the counts and never
+  // row contents.
   async run() {
     const now = this.now();
     const cutoff = new Date(now.getTime() - this.retentionDays * DAY_MS);
@@ -27,10 +36,17 @@ export class RetentionService {
       this.aiRequestRepo.purgeOlderThan(cutoff, { batchSize: this.batchSize }),
     ]);
 
-    return {
+    const counts = {
       sessions: auth.sessions,
       passwordResets: auth.passwordResets,
       aiRequests,
     };
+
+    if (this.metricsRepository) {
+      const metricsCutoff = new Date(now.getTime() - this.metricsRetentionDays * DAY_MS);
+      counts.requestMetrics = await this.metricsRepository.purgeOlderThan(metricsCutoff);
+    }
+
+    return counts;
   }
 }

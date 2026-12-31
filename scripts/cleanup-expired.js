@@ -1,5 +1,6 @@
-// One-off retention purge: expired sessions/password resets and AI request
-// metadata older than AI_REQUEST_RETENTION_DAYS, in bounded batches.
+// One-off retention purge: expired sessions/password resets, AI request
+// metadata older than AI_REQUEST_RETENTION_DAYS, and request metric buckets
+// older than REQUEST_METRICS_RETENTION_DAYS.
 // The server also runs this on a timer (CLEANUP_INTERVAL_SECONDS); this script
 // is for cron/scheduled deployments that prefer an external trigger.
 import { loadEnv } from "../src/config/env.js";
@@ -7,6 +8,7 @@ import { logger } from "../src/config/logger.js";
 import { getDatabaseClient } from "../src/db/prisma.js";
 import { AuthRepository } from "../src/repositories/auth.repository.js";
 import { AiRequestRepository } from "../src/repositories/ai-request.repository.js";
+import { RequestMetricsRepository } from "../src/repositories/request-metrics.repository.js";
 import { RetentionService } from "../src/services/retention.service.js";
 
 const env = loadEnv();
@@ -19,6 +21,8 @@ const retentionService = new RetentionService(
   {
     retentionDays: env.AI_REQUEST_RETENTION_DAYS,
     batchSize: env.AI_REQUEST_PURGE_BATCH_SIZE,
+    metricsRepository: new RequestMetricsRepository(db),
+    metricsRetentionDays: env.REQUEST_METRICS_RETENTION_DAYS,
   },
 );
 

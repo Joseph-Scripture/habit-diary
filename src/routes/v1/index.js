@@ -13,6 +13,7 @@ import { createNotificationsRouter } from "./notifications.routes.js";
 import { createSessionsRouter } from "./sessions.routes.js";
 import { createExportRouter } from "./export.routes.js";
 import { createInsightsRouter } from "./insights.routes.js";
+import { createAdminRouter } from "./admin.routes.js";
 
 export function createV1Router({
   authService,
@@ -27,11 +28,13 @@ export function createV1Router({
   notificationService,
   exportService,
   analyticsService,
+  adminService,
   limiters,
 }) {
   const router = Router();
 
   router.use("/auth", createAuthRouter(authService, limiters));
+  router.use("/admin", createAdminRouter(adminService));
   router.use("/me/sessions", createSessionsRouter(authService));
   router.use("/me/export", createExportRouter(exportService, limiters));
   router.use("/me", createMeRouter(profileService));

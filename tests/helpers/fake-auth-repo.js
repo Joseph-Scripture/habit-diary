@@ -30,6 +30,7 @@ export class FakeAuthRepo {
       passwordHash,
       timezone: "Africa/Douala",
       locale: "en",
+      role: "user",
       createdAt: now,
       updatedAt: now,
     };

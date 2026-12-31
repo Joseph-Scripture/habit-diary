@@ -36,6 +36,11 @@ import { ExportRepository } from "./repositories/export.repository.js";
 import { ExportService } from "./services/export.service.js";
 import { AnalyticsRepository } from "./repositories/analytics.repository.js";
 import { AnalyticsService } from "./services/analytics.service.js";
+import { AdminRepository } from "./repositories/admin.repository.js";
+import { AdminService } from "./services/admin.service.js";
+import { RequestMetricsRepository } from "./repositories/request-metrics.repository.js";
+import { RequestMetricsService } from "./services/request-metrics.service.js";
+import { createRequestMetricsMiddleware } from "./middlewares/request-metrics.js";
 
 function appendVary(res, ...values) {
   const existing = res.getHeader("Vary");
@@ -69,6 +74,10 @@ export function createApp({
   exportService: injectedExportService,
   analyticsRepository,
   analyticsService: injectedAnalyticsService,
+  adminRepository,
+  adminService: injectedAdminService,
+  requestMetricsRepository,
+  requestMetricsService: injectedRequestMetricsService,
 }) {
   const app = express();
 
@@ -88,9 +97,12 @@ export function createApp({
   const authRepo = authRepository || new AuthRepository(tenantDb);
   const authService = new AuthService(authRepo, env, mailer);
   const aiRequestRepo = aiRequestRepository || new AiRequestRepository(tenantDb);
+  const requestMetricsRepo = requestMetricsRepository || new RequestMetricsRepository(db);
   const retentionService = new RetentionService(authRepo, aiRequestRepo, {
     retentionDays: env.AI_REQUEST_RETENTION_DAYS ?? 180,
     batchSize: env.AI_REQUEST_PURGE_BATCH_SIZE ?? 1000,
+    metricsRepository: requestMetricsRepo,
+    metricsRetentionDays: env.REQUEST_METRICS_RETENTION_DAYS ?? 30,
   });
   const profileService = wrapTenantService(new ProfileService(authRepo), tenantDb);
   const habitRepo = habitRepository || new HabitRepository(tenantDb);
@@ -159,10 +171,19 @@ export function createApp({
     tenantDb,
   );
 
+  const adminRepo = adminRepository || new AdminRepository(db);
+  const adminService = injectedAdminService || new AdminService(adminRepo);
+  const requestMetricsService = injectedRequestMetricsService || new RequestMetricsService(
+    requestMetricsRepo,
+    { flushIntervalMs: (env.REQUEST_METRICS_FLUSH_SECONDS ?? 5) * 1000 },
+  );
+
   app.locals.authService = authService; // used by authenticate middleware
   app.locals.retentionService = retentionService; // used by the server cleanup timer
   app.locals.aiService = aiService;
   app.locals.notificationService = notificationService; // used by the push dispatcher timer
+  app.locals.adminService = adminService;
+  app.locals.metricsService = requestMetricsService; // started by server.js
 
   const limiters = createRateLimiters(env);
   app.locals.limiters = limiters; // used by authenticate middleware
@@ -226,6 +247,11 @@ export function createApp({
     }
     next();
   });
+
+  // Traffic metrics attach before rate limiting so rejected API requests are
+  // still counted. Admin endpoints, health checks, docs and OPTIONS are skipped
+  // inside the middleware.
+  app.use(createRequestMetricsMiddleware(requestMetricsService));
 
   // Rate limiting runs before body parsing/CSRF so abusive traffic is rejected
   // cheaply. The global limiter covers every route, including docs, health
@@ -337,6 +363,7 @@ export function createApp({
       notificationService,
       exportService,
       analyticsService,
+      adminService,
       limiters,
     }),
   );

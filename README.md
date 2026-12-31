@@ -150,13 +150,15 @@ subscriptions.
 | `npm run dev` | Start the API with `node --watch` |
 | `npm start` | Start the API |
 | `npm test` | Run unit + HTTP tests (`node --test tests/*.test.js`); needs no database or SMTP |
-| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run 124 invariant and RLS checks |
+| `npm run test:schema` | Optional: migrate a throwaway PostgreSQL DB, check drift against `schema.prisma`, run invariant, RLS and admin-metrics checks |
 | `npm run db:generate` | `prisma generate` |
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:deploy` | `prisma migrate deploy` |
 | `npm run db:reset` | `prisma migrate reset` |
 | `npm run db:drift` | Verify the migrated DB matches `prisma/schema.prisma` |
-| `npm run db:cleanup` | One-off purge of expired sessions/password resets and AI request metadata older than the retention window |
+| `npm run db:cleanup` | One-off purge of expired sessions/password resets, old AI request metadata and old request metrics |
+| `npm run admin:grant -- <email>` | Promote an existing account to the `admin` role using the privileged `DATABASE_URL` (out-of-band; no public endpoint) |
+| `npm run admin:revoke -- <email>` | Return an existing account to the `user` role |
 
 ## Environment variables
 
@@ -182,6 +184,8 @@ issues (values are never printed). `.env` is git-ignored.
 | `CLEANUP_INTERVAL_SECONDS` | `86400` (24 hours) | How often the server purges expired auth rows and old AI request metadata, min 60 |
 | `AI_REQUEST_RETENTION_DAYS` | `180` | Retention window for `ai_requests` metadata; rows older than this many days are purged, min 35 |
 | `AI_REQUEST_PURGE_BATCH_SIZE` | `1000` | Maximum `ai_requests` rows selected/deleted per batch (1–10000) |
+| `REQUEST_METRICS_RETENTION_DAYS` | `30` | Retention window for aggregated admin traffic metrics (1–365); only masked networks are stored |
+| `REQUEST_METRICS_FLUSH_SECONDS` | `5` | How often buffered request counters are flushed to PostgreSQL (1–60 s) |
 | `AI_ENABLED` | `false` | Kill switch for the AI routes (`/v1/ai/*` return `503 ai_disabled` while false) |
 | `AI_PROVIDER` | `groq` | `groq`, `openai-compatible` or `ollama` (selects the default base URL; `ollama` needs no key) |
 | `AI_BASE_URL` | `https://api.groq.com/openai/v1` | OpenAI-compatible endpoint base URL; requests go to `{base}/chat/completions` |

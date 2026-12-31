@@ -33,6 +33,9 @@ REVOKE ALL ON FUNCTION push_due_reminders(timestamptz, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION push_purge_deliveries(timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION email_due_reminders(timestamptz, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION email_purge_reminder_deliveries(timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION request_metrics_record(jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION admin_overview(text, timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION request_metrics_purge(timestamptz) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA public TO :"app_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
@@ -41,6 +44,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   ai_requests, notification_preferences, push_subscriptions, push_deliveries,
   email_reminder_deliveries
   TO :"app_role";
+-- Traffic aggregates are only accessible through SECURITY DEFINER functions.
+REVOKE ALL ON TABLE request_metrics FROM :"app_role";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"app_role";
 GRANT EXECUTE ON FUNCTION app_current_user_id() TO :"app_role";
 GRANT EXECUTE ON FUNCTION app_is_goal_owner(integer) TO :"app_role";
@@ -58,6 +63,9 @@ GRANT EXECUTE ON FUNCTION push_due_reminders(timestamptz, integer) TO :"app_role
 GRANT EXECUTE ON FUNCTION push_purge_deliveries(timestamptz) TO :"app_role";
 GRANT EXECUTE ON FUNCTION email_due_reminders(timestamptz, integer) TO :"app_role";
 GRANT EXECUTE ON FUNCTION email_purge_reminder_deliveries(timestamptz) TO :"app_role";
+GRANT EXECUTE ON FUNCTION request_metrics_record(jsonb) TO :"app_role";
+GRANT EXECUTE ON FUNCTION admin_overview(text, timestamptz) TO :"app_role";
+GRANT EXECUTE ON FUNCTION request_metrics_purge(timestamptz) TO :"app_role";
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"app_role";

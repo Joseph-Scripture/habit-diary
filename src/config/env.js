@@ -126,6 +126,8 @@ export function loadEnv() {
   const cleanupInterval = readInt("CLEANUP_INTERVAL_SECONDS", 24 * 60 * 60, { min: 60 });
   const aiRequestRetentionDays = readInt("AI_REQUEST_RETENTION_DAYS", 180, { min: 35 });
   const aiRequestPurgeBatchSize = readInt("AI_REQUEST_PURGE_BATCH_SIZE", 1000, { min: 1, max: 10000 });
+  const requestMetricsRetentionDays = readInt("REQUEST_METRICS_RETENTION_DAYS", 30, { min: 1, max: 365 });
+  const requestMetricsFlushSeconds = readInt("REQUEST_METRICS_FLUSH_SECONDS", 5, { min: 1, max: 60 });
 
   // ── AI planning assistant (optional; kill switch disables it) ─────────────
   const aiEnabled = parseBool("AI_ENABLED", false);
@@ -226,6 +228,8 @@ export function loadEnv() {
     CLEANUP_INTERVAL_SECONDS: cleanupInterval,
     AI_REQUEST_RETENTION_DAYS: aiRequestRetentionDays,
     AI_REQUEST_PURGE_BATCH_SIZE: aiRequestPurgeBatchSize,
+    REQUEST_METRICS_RETENTION_DAYS: requestMetricsRetentionDays,
+    REQUEST_METRICS_FLUSH_SECONDS: requestMetricsFlushSeconds,
     AI_ENABLED: aiEnabled,
     AI_PROVIDER: aiProvider,
     AI_BASE_URL: aiBaseUrl,

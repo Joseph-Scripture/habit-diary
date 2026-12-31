@@ -11,6 +11,9 @@ const server = app.listen(env.PORT, env.HOST, () => {
   logger.info("HTTP server listening", { host: env.HOST, port: env.PORT, env: env.NODE_ENV });
 });
 
+// Aggregate API traffic in memory and flush it to PostgreSQL periodically.
+app.locals.metricsService.start();
+
 server.on("error", (err) => {
   logger.fatal("Failed to start HTTP server", { message: err.message });
   process.exit(1);
@@ -21,7 +24,7 @@ server.on("error", (err) => {
 async function runRetentionCleanup() {
   try {
     const counts = await app.locals.retentionService.run();
-    if (counts.sessions || counts.passwordResets || counts.aiRequests) {
+    if (counts.sessions || counts.passwordResets || counts.aiRequests || counts.requestMetrics) {
       logger.info("Purged expired records", counts);
     }
   } catch (err) {
@@ -81,6 +84,8 @@ function shutdown(signal, exitCode = 0) {
 
   server.close(async (err) => {
     clearTimeout(forceExit);
+    try { await app.locals.metricsService.stop(); }
+    catch (e) { logger.error("Error flushing request metrics", { message: e.message }); }
     try { await db.$disconnect(); }
     catch (e) { logger.error("Error disconnecting database", { message: e.message }); }
 

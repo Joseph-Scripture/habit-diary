@@ -8,6 +8,7 @@ export const PUBLIC_USER_SELECT = {
   name: true,
   timezone: true,
   locale: true,
+  role: true,
   createdAt: true,
   updatedAt: true,
 };
@@ -21,6 +22,7 @@ function mapUserRow(row) {
     passwordHash: row.password_hash,
     timezone: row.timezone,
     locale: row.locale,
+    role: row.role,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -42,6 +44,7 @@ function mapSessionRow(row) {
       name: row.name,
       timezone: row.timezone,
       locale: row.locale,
+      role: row.role,
       createdAt: row.user_created_at,
       updatedAt: row.user_updated_at,
     },
@@ -71,7 +74,7 @@ export class AuthRepository {
   // exists yet). Includes passwordHash only for credential verification.
   async findUserByEmail(email) {
     const rows = await this.db.$queryRaw`
-      SELECT id, email, name, password_hash, timezone, locale, created_at, updated_at
+      SELECT id, email, name, password_hash, timezone, locale, role, created_at, updated_at
       FROM auth_find_user_by_email(${email})
     `;
     return mapUserRow(rows[0]);
@@ -136,7 +139,7 @@ export class AuthRepository {
   async findSession(tokenHash) {
     const rows = await this.db.$queryRaw`
       SELECT token_hash, id, user_id, created_at, expires_at, last_used_at, user_agent,
-             email, name, timezone, locale, user_created_at, user_updated_at
+             email, name, timezone, locale, role, user_created_at, user_updated_at
       FROM auth_find_session(${tokenHash})
     `;
     return mapSessionRow(rows[0]);

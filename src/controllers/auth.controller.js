@@ -31,6 +31,7 @@ export class AuthController {
           name: user.name,
           timezone: user.timezone,
           locale: user.locale,
+          role: user.role,
           createdAt: user.createdAt,
         },
       });
@@ -40,13 +41,24 @@ export class AuthController {
   async login(req, res, next) {
     try {
       const { email, password } = req.body;
-      const { rawToken, expiresAt } = await this.authService.login({
+      const { rawToken, expiresAt, user } = await this.authService.login({
         email,
         password,
         userAgent: req.get("user-agent") || null,
       });
       setSessionCookie(res, { rawToken, expiresAt, secure: isSecureRequest(req) });
-      res.json({ message: "Signed in successfully." });
+      res.json({
+        message: "Signed in successfully.",
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          timezone: user.timezone,
+          locale: user.locale,
+          role: user.role,
+          createdAt: user.createdAt,
+        },
+      });
     } catch (err) { next(err); }
   }
 
@@ -85,8 +97,8 @@ export class AuthController {
 
   async me(req, res, next) {
     try {
-      const { id, email, name, timezone, locale, createdAt } = req.user;
-      res.json({ user: { id, email, name, timezone, locale, createdAt } });
+      const { id, email, name, timezone, locale, role, createdAt } = req.user;
+      res.json({ user: { id, email, name, timezone, locale, role, createdAt } });
     } catch (err) { next(err); }
   }
 

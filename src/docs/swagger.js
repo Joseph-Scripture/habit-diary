@@ -69,6 +69,10 @@ const definition = {
       name: "Notifications",
       description: "Web Push reminder preferences and browser subscriptions",
     },
+    {
+      name: "Admin",
+      description: "Administrator-only operational dashboard metrics",
+    },
   ],
   components: {
     securitySchemes: {
