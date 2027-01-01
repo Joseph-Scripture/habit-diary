@@ -558,18 +558,22 @@ test("full HTTP flow: register is immediately active, login, me, account deletio
 });
 
 test("admin overview enforces the persisted admin role and admin traffic is excluded from metrics", async (t) => {
-  const recordedIps = [];
-  const metrics = { record: (ip) => recordedIps.push(ip) };
+  const recordedRequests = [];
+  const metrics = { record: () => recordedRequests.push(true) };
   const seenTokenHashes = [];
   const overview = {
     generatedAt: "2026-12-30T12:00:00.000Z",
     usersTotal: 1,
     requestsLastMinute: 12,
-    activeNetworks: 2,
     requestsPerMinute: [{ minute: "2026-12-30T12:00:00Z", requests: 12 }],
-    networks: [
-      { network: "203.0.113.0/24", requests: 7 },
-      { network: "2001:db8::/64", requests: 5 },
+    users: [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Alice",
+        email: "alice@example.com",
+        role: "admin",
+        createdAt: "2026-12-30T11:00:00.000Z",
+      },
     ],
   };
   const adminService = {
@@ -583,12 +587,12 @@ test("admin overview enforces the persisted admin role and admin traffic is excl
 
   const { cookie } = await registerAndLogin(app.base);
   await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.ok(recordedIps.length >= 2, "register/login API calls should be tracked");
+  assert.ok(recordedRequests.length >= 2, "register/login API calls should be tracked");
 
   const waitForFinish = () => new Promise((resolve) => setTimeout(resolve, 10));
 
   // Unauthenticated and normal users are rejected before reaching the service.
-  let before = recordedIps.length;
+  let before = recordedRequests.length;
   const unauth = await request(app.base, "/v1/admin/overview", { method: "GET" });
   assert.equal(unauth.res.status, 401);
   assert.equal(unauth.data.error.code, "unauthenticated");
@@ -598,7 +602,7 @@ test("admin overview enforces the persisted admin role and admin traffic is excl
   assert.equal(normal.data.error.code, "forbidden");
   assert.equal(seenTokenHashes.length, 0);
   await waitForFinish();
-  assert.equal(recordedIps.length, before, "admin routes must not be counted");
+  assert.equal(recordedRequests.length, before, "admin routes must not be counted");
 
   // Promotion is picked up by the existing session on the next request.
   const user = await app.repo.findUserByEmail("alice@example.com");
@@ -609,7 +613,7 @@ test("admin overview enforces the persisted admin role and admin traffic is excl
   assert.equal(seenTokenHashes.length, 1);
   assert.match(seenTokenHashes[0], /^[a-f0-9]{64}$/);
   await waitForFinish();
-  assert.equal(recordedIps.length, before, "allowed admin requests must not be counted");
+  assert.equal(recordedRequests.length, before, "allowed admin requests must not be counted");
 
   // Demotion also applies immediately to the same session cookie.
   user.role = "user";
@@ -618,7 +622,7 @@ test("admin overview enforces the persisted admin role and admin traffic is excl
 
   // Regular API traffic, including failed requests, is counted; health checks,
   // docs and CORS preflights are not.
-  before = recordedIps.length;
+  before = recordedRequests.length;
   const me = await request(app.base, "/v1/auth/me", { method: "GET", cookie });
   assert.equal(me.res.status, 200);
   const missing = await request(app.base, "/v1/not-a-route", { method: "GET" });
@@ -633,12 +637,11 @@ test("admin overview enforces the persisted admin role and admin traffic is excl
   });
   assert.equal(preflight.status, 204);
   await waitForFinish();
-  assert.equal(recordedIps.length, before + 2);
-  assert.ok(recordedIps.slice(before).every((ip) => typeof ip === "string" && ip.length > 0));
+  assert.equal(recordedRequests.length, before + 2);
 
   // Rate-limited API requests are still counted (metrics attach before the
   // limiters). The per-recipient forgot-password limiter allows three per window.
-  before = recordedIps.length;
+  before = recordedRequests.length;
   let limitedStatus = 0;
   for (let i = 0; i < 4; i += 1) {
     const attempt = await request(app.base, "/v1/auth/forgot-password", {
@@ -650,7 +653,7 @@ test("admin overview enforces the persisted admin role and admin traffic is excl
   }
   assert.equal(limitedStatus, 429);
   await waitForFinish();
-  assert.equal(recordedIps.length, before + 4);
+  assert.equal(recordedRequests.length, before + 4);
 
   // A database-side authorization race is translated to the same 403.
   const racing = await start({
@@ -1388,11 +1391,15 @@ test("daily tracking API: schedules, check-ins and Today with validation and own
   assert.equal(todayView.data.habits[0].todayCheckIn.status, "done");
   assert.equal(todayView.data.habits[0].todayCheckIn.amount, 6.5);
   assert.equal(todayView.data.habits[0].expected, true);
+  // The backfill may fall in the previous month near the start of a month, so
+  // only count it when it belongs to today's skip-budget month.
+  const backfillInCurrentMonth = backfillDay.slice(0, 7) === today.slice(0, 7)
+  const expectedSkipUsed = backfillInCurrentMonth ? listCheckIns.data.skipBudget.used : 0
   assert.deepEqual(todayView.data.habits[0].skipBudget, {
     month: today.slice(0, 7),
     limit: 2,
-    used: listCheckIns.data.skipBudget.used,
-    remaining: listCheckIns.data.skipBudget.remaining,
+    used: expectedSkipUsed,
+    remaining: 2 - expectedSkipUsed,
   });
 
   // Check-in validation errors use stable codes.

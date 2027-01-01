@@ -1,30 +1,24 @@
 import { logger as defaultLogger } from "../config/logger.js";
-import { maskNetwork } from "../lib/ip-network.js";
 
 const BUCKET_MS = 10_000;
 const FLUSH_INTERVAL_MS = 5_000;
-const MAX_BUFFER_KEYS = 20_000;
-const OVERFLOW_NETWORK = "other";
 
 /**
- * Aggregate API traffic in memory into 10-second UTC buckets per masked
- * network, then flush atomically to PostgreSQL. Counts from multiple backend
- * instances add up naturally. The buffer is capped so a flood of distinct
- * addresses cannot grow memory without bound; excess keys share "other".
+ * Aggregate API traffic in memory into 10-second UTC buckets, then flush
+ * atomically to PostgreSQL. Counts from multiple backend instances add up
+ * naturally. No client identifiers or network data are stored.
  */
 export class RequestMetricsService {
   constructor(repository, {
     flushIntervalMs = FLUSH_INTERVAL_MS,
     bucketMs = BUCKET_MS,
     now = () => Date.now(),
-    maxBufferKeys = MAX_BUFFER_KEYS,
     logger = defaultLogger,
   } = {}) {
     this.repository = repository;
     this.flushIntervalMs = flushIntervalMs;
     this.bucketMs = bucketMs;
     this.now = now;
-    this.maxBufferKeys = maxBufferKeys;
     this.logger = logger;
     this.buffer = new Map();
     this.timer = null;
@@ -34,21 +28,14 @@ export class RequestMetricsService {
     return this.buffer.size;
   }
 
-  record(ip, at = this.now()) {
+  record(at = this.now()) {
     const timestamp = at instanceof Date ? at.getTime() : Number(at);
     if (!Number.isFinite(timestamp)) return;
 
     const bucketStart = Math.floor(timestamp / this.bucketMs) * this.bucketMs;
-    let network = maskNetwork(ip);
-    let key = `${bucketStart}|${network}`;
-    if (!this.buffer.has(key) && this.buffer.size >= this.maxBufferKeys) {
-      network = OVERFLOW_NETWORK;
-      key = `${bucketStart}|${network}`;
-    }
-
-    const current = this.buffer.get(key);
+    const current = this.buffer.get(bucketStart);
     if (current) current.requests += 1;
-    else this.buffer.set(key, { bucketStart, network, requests: 1 });
+    else this.buffer.set(bucketStart, { bucketStart, requests: 1 });
   }
 
   async flush() {
@@ -57,7 +44,6 @@ export class RequestMetricsService {
     this.buffer = new Map();
     const rows = [...batch.values()].map((entry) => ({
       bucketStart: new Date(entry.bucketStart).toISOString(),
-      network: entry.network,
       requests: entry.requests,
     }));
 

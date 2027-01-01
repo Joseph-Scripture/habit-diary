@@ -28,7 +28,7 @@ export function createRequestMetricsMiddleware(metricsService) {
       if (recorded) return;
       recorded = true;
       try {
-        metricsService.record(req.ip);
+        metricsService.record();
       } catch (err) {
         // Metrics must never break or delay the response path.
         logger.warn("Failed to buffer request metric", { message: err?.message || String(err) });

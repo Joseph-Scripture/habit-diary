@@ -18,9 +18,10 @@ export function createAdminRouter(adminService) {
    *     description: >-
    *       Requires an authenticated account with the admin role. Returns the total
    *       number of registered accounts, API requests in the rolling last 60 seconds,
-   *       the masked networks (IPv4 /24, IPv6 /64) active in that window, and a
-   *       60-minute request series. Admin API traffic, health checks and docs are
-   *       excluded from the metrics.
+   *       a 60-minute request series, and up to the 100 newest accounts (name, email,
+   *       role, joined date). Only request counts per 10-second bucket are stored; no
+   *       IP or network data is collected. Admin API traffic, health checks and docs
+   *       are excluded from the metrics.
    *     operationId: getAdminOverview
    *     security:
    *       - sessionCookie: []

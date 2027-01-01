@@ -321,11 +321,8 @@ model AiRequest {
 // only through SECURITY DEFINER functions; the runtime role has no table
 // privileges. `network` is masked (IPv4 /24, IPv6 /64), never a raw IP.
 model RequestMetric {
-  bucketStart DateTime @map("bucket_start") @db.Timestamptz(6)
-  network     String
+  bucketStart DateTime @id @map("bucket_start") @db.Timestamptz(6)
   requests    Int
 
-  @@id([bucketStart, network])
-  @@index([bucketStart])
   @@map("request_metrics")
 }

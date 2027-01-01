@@ -634,29 +634,40 @@ run_ok "seed an admin account and session" \
    INSERT INTO sessions (token_hash, user_id, expires_at) VALUES
      (repeat('7',64), '55555555-5555-4555-8555-555555555556', now() + interval '1 day'),
      (repeat('8',64), '$U3', now() + interval '1 day');"
-run_as_app_val "metrics batch upsert merges duplicate keys and accumulates" \
+run_val "request_metrics stores only bucket timestamp and request count" \
+  "SELECT string_agg(column_name, ',' ORDER BY ordinal_position)
+   FROM information_schema.columns
+   WHERE table_schema = 'public' AND table_name = 'request_metrics'" \
+  "bucket_start,requests"
+run_as_app_val "metrics batch upsert merges duplicate buckets and accumulates" \
   "SELECT request_metrics_record('[
-     {\"bucketStart\":\"2026-12-28T08:00:30Z\",\"network\":\"203.0.113.0/24\",\"requests\":3},
-     {\"bucketStart\":\"2026-12-28T08:00:30Z\",\"network\":\"203.0.113.0/24\",\"requests\":2},
-     {\"bucketStart\":\"2026-12-28T07:59:50Z\",\"network\":\"2001:db8::/64\",\"requests\":4},
-     {\"bucketStart\":\"2026-12-28T07:58:00Z\",\"network\":\"203.0.113.0/24\",\"requests\":1}
+     {\"bucketStart\":\"2026-12-28T08:00:30Z\",\"requests\":3},
+     {\"bucketStart\":\"2026-12-28T08:00:30Z\",\"requests\":2},
+     {\"bucketStart\":\"2026-12-28T07:59:50Z\",\"requests\":4},
+     {\"bucketStart\":\"2026-12-28T07:58:00Z\",\"requests\":1}
    ]'::jsonb);
-   SELECT request_metrics_record('[{\"bucketStart\":\"2026-12-28T08:00:30Z\",\"network\":\"203.0.113.0/24\",\"requests\":1}]'::jsonb);" \
+   SELECT request_metrics_record('[{\"bucketStart\":\"2026-12-28T08:00:30Z\",\"requests\":1}]'::jsonb);" \
   $'3\n1'
 run_as_app_err "metrics batch rejects non-array input" \
   "SELECT request_metrics_record('{}'::jsonb)" \
   "must be a JSON array"
-run_as_app_val "admin overview returns rolling totals, networks and 60-minute series" \
+run_as_app_val "admin overview returns rolling totals, users and 60-minute series" \
   "SELECT (o ->> 'usersTotal') || '|' || (o ->> 'requestsLastMinute') || '|' ||
-          (o ->> 'activeNetworks') || '|' ||
-          (o -> 'networks' -> 0 ->> 'network') || ':' ||
-          (o -> 'networks' -> 0 ->> 'requests') || '|' ||
+          (o ? 'networks')::text || '|' || (o ? 'activeNetworks')::text || '|' ||
+          jsonb_array_length(o -> 'users') || '|' ||
+          (o -> 'users' -> 0 ->> 'name') || ':' ||
+          (o -> 'users' -> 0 ->> 'email') || ':' ||
+          (o -> 'users' -> 0 ->> 'role') || '|' ||
+          (SELECT string_agg(u ->> 'name', ',' ORDER BY u ->> 'name')
+           FROM jsonb_array_elements(o -> 'users') AS u) || '|' ||
           jsonb_array_length(o -> 'requestsPerMinute') || '|' ||
+          (o -> 'requestsPerMinute' -> 57 ->> 'requests') || '|' ||
           (o -> 'requestsPerMinute' -> 59 ->> 'requests') || '|' ||
           (o -> 'requestsPerMinute' -> 59 ->> 'minute') || '|' ||
-          length(o ->> 'generatedAt')
+          length(o ->> 'generatedAt') || '|' ||
+          length(o -> 'users' -> 0 ->> 'createdAt')
    FROM admin_overview(repeat('7',64), '2026-12-28T08:00:35Z'::timestamptz) AS o" \
-  "4|10|2|203.0.113.0/24:6|60|6|2026-12-28T08:00:00Z|24"
+  "4|10|false|false|4|Admin:admin@example.com:admin|Admin,RLS A,RLS B|60|1|6|2026-12-28T08:00:00Z|24|24"
 run_as_app_err "admin overview rejects a non-admin session" \
   "SELECT admin_overview(repeat('8',64), '2026-12-28T08:00:35Z'::timestamptz)" \
   "admin access required"
@@ -668,8 +679,11 @@ run_as_app_err "admin overview rejects an expired admin session" \
   "admin access required"
 run_as_app_val "metrics purge removes only buckets older than the cutoff" \
   "SELECT request_metrics_purge('2026-12-28T07:59:00Z'::timestamptz);
-   SELECT jsonb_array_length(admin_overview(repeat('7',64), '2026-12-28T08:00:35Z'::timestamptz) -> 'networks');" \
-  $'1\n2'
+   SELECT (o -> 'requestsPerMinute' -> 57 ->> 'requests') || '|' ||
+          (o ->> 'requestsLastMinute') || '|' ||
+          jsonb_array_length(o -> 'users')
+   FROM admin_overview(repeat('7',64), '2026-12-28T08:00:35Z'::timestamptz) AS o;" \
+  $'1\n0|10|4'
 
 run_as_app_val "AI retention purge runs globally in bounded batches" \
   "SELECT retention_purge_ai_requests(now() - interval '30 days', 1);

@@ -184,7 +184,7 @@ issues (values are never printed). `.env` is git-ignored.
 | `CLEANUP_INTERVAL_SECONDS` | `86400` (24 hours) | How often the server purges expired auth rows and old AI request metadata, min 60 |
 | `AI_REQUEST_RETENTION_DAYS` | `180` | Retention window for `ai_requests` metadata; rows older than this many days are purged, min 35 |
 | `AI_REQUEST_PURGE_BATCH_SIZE` | `1000` | Maximum `ai_requests` rows selected/deleted per batch (1–10000) |
-| `REQUEST_METRICS_RETENTION_DAYS` | `30` | Retention window for aggregated admin traffic metrics (1–365); only masked networks are stored |
+| `REQUEST_METRICS_RETENTION_DAYS` | `30` | Retention window for aggregated admin traffic metrics (1–365); only request counts per 10-second bucket are stored |
 | `REQUEST_METRICS_FLUSH_SECONDS` | `5` | How often buffered request counters are flushed to PostgreSQL (1–60 s) |
 | `AI_ENABLED` | `false` | Kill switch for the AI routes (`/v1/ai/*` return `503 ai_disabled` while false) |
 | `AI_PROVIDER` | `groq` | `groq`, `openai-compatible` or `ollama` (selects the default base URL; `ollama` needs no key) |
